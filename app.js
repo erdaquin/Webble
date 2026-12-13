@@ -305,6 +305,8 @@ function createGame(input) {
   const zoom = $("zoom");
   const zoomLens = $("zoomLens");
   const zoomViewport = $("zoomViewport");
+  const boardArea = $("boardArea");
+  const scoreBubble = $("scoreBubble");
   const scores = $("scores");
   const rack = $("rack");
   let turnNumber = restored?.turnNumber ?? 0;
@@ -334,7 +336,11 @@ function createGame(input) {
   let playback = null;
   let lastPlay = restored?.lastPlay ?? null;
   let squareMarks = new Map();
+  let bubbleAnchor;
+  let bubblePosition;
+  let bubbleFrame;
   const canAct = () => !ended && !awaitingTurn && !aiThinking && !playback && !isComputerTurn();
+  hideScoreBubble();
   if (!restored)
     players.forEach(draw);
   for (const tile of gameTiles(board, bag, players)) {
@@ -1001,10 +1007,52 @@ function createGame(input) {
     updateZoomWindow();
   }
 
+  function positionScoreBubble() {
+    const zoomed = !$("zoomPanel").hidden;
+    const layer = zoomed ? zoom : overview;
+    const cell = layer.children[squareIndex(bubbleAnchor)];
+    if (!cell) return;
+    const bounds = boardArea.getBoundingClientRect();
+    const square = cell.getBoundingClientRect();
+    const boardBounds = (zoomed ? zoomViewport : overview).getBoundingClientRect();
+    const { width, height } = scoreBubble.getBoundingClientRect();
+    const anchorX = clamp(square.left + square.width / 2, boardBounds.left, boardBounds.right) - bounds.left;
+    const targetX = clamp(anchorX, width / 2 + 3, bounds.width - width / 2 - 3);
+    const tileTop = Math.max(square.top, boardBounds.top) - bounds.top;
+    const below = tileTop < height + 9;
+    const targetY = below ? Math.min(square.bottom, boardBounds.bottom) - bounds.top + 5 : tileTop - height - 8;
+    if (!bubblePosition) bubblePosition = { x: targetX, y: targetY };
+    else {
+      bubblePosition.x += (targetX - bubblePosition.x) * .32;
+      bubblePosition.y += (targetY - bubblePosition.y) * .32;
+    }
+    scoreBubble.style.transform = `translate3d(${bubblePosition.x - width / 2}px, ${bubblePosition.y}px, 0)`;
+    scoreBubble.style.setProperty("--tail-x", clamp(anchorX - bubblePosition.x + width / 2, 10, width - 10) + "px");
+    scoreBubble.classList.toggle("belowTile", below);
+    bubbleFrame = window.requestAnimationFrame?.(positionScoreBubble);
+  }
+
+  function showScoreBubble(tile, total, tint) {
+    bubbleAnchor = tile;
+    scoreBubble.dataset.tint = tint;
+    scoreBubble.textContent = total + " pts";
+    if (scoreBubble.hidden) {
+      scoreBubble.hidden = false;
+      positionScoreBubble();
+    }
+  }
+
+  function hideScoreBubble() {
+    if (bubbleFrame !== undefined) window.cancelAnimationFrame?.(bubbleFrame);
+    bubbleFrame = undefined;
+    bubblePosition = undefined;
+    scoreBubble.hidden = true;
+  }
+
   async function playScore(actor, before, plan, revealedInOrder = []) {
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return !disposed;
     const stepCount = plan.words.reduce((total, word) => total + word.tiles.length + (word.multiplier > 1 ? 1 : 0), 0);
-    const countDelay = Math.min(210, Math.floor(3000 / Math.max(1, stepCount)));
+    const countDelay = Math.min(240, Math.floor(3200 / Math.max(1, stepCount)));
     const pause = duration => new Promise(resolve => setTimeout(resolve, duration));
     const name = players[actor].name;
     playback = {
@@ -1028,11 +1076,14 @@ function createGame(input) {
     }
 
     let running = 0;
+    let lastTile;
     for (const word of plan.words) {
       for (const tile of word.tiles) {
+        lastTile = tile;
         followSquare(tile);
-        markSquares([tile], "wordCount");
+        markSquares([tile], "scoreLift");
         running += tile.points;
+        showScoreBubble(tile, running, tile.bonus.endsWith("L") ? "letter" : tile.bonus ? "word" : "");
         playback.visibleScore = before + running;
         renderScores();
         setStatus(word.word + " · " + tile.letter + " +" + tile.points + " · " + running + " pts", "counting");
@@ -1040,7 +1091,12 @@ function createGame(input) {
         if (disposed) return false;
       }
       if (word.multiplier > 1) {
+        const bonusTile = word.tiles.find(tile => tile.bonus === "DW" || tile.bonus === "TW" || tile.bonus === "ST");
+        lastTile = bonusTile;
+        followSquare(bonusTile);
+        markSquares([bonusTile], "scoreLift");
         running += word.total - word.subtotal;
+        showScoreBubble(bonusTile, running, "word");
         playback.visibleScore = before + running;
         renderScores();
         setStatus(word.word + " · ×" + word.multiplier + " word bonus · " + running + " pts", "counting");
@@ -1049,12 +1105,14 @@ function createGame(input) {
       }
     }
     if (plan.bingo) {
+      showScoreBubble(lastTile, plan.total, "");
       playback.visibleScore = before + plan.total;
       renderScores();
       setStatus("Seven-tile bonus +" + plan.bingo + " · " + plan.total + " pts", "counting");
       await pause(350);
       if (disposed) return false;
     }
+    hideScoreBubble();
     markSquares([], "");
     playback = null;
     return true;
@@ -1174,7 +1232,7 @@ function createGame(input) {
         const points = tile.value * (bonus === "DL" ? 2 : bonus === "TL" ? 3 : 1);
         if (bonus === "DW" || bonus === "ST") multiplier *= 2;
         if (bonus === "TW") multiplier *= 3;
-        return { ...square, letter: tile.letter, points };
+        return { ...square, letter: tile.letter, points, bonus };
       });
       const subtotal = tiles.reduce((sum, tile) => sum + tile.points, 0);
       return { word, tiles, subtotal, multiplier, total: subtotal * multiplier };
@@ -1299,6 +1357,7 @@ function createGame(input) {
         console.log("Computer turn error: " + e);
         if (!disposed) {
           playback = null;
+          hideScoreBubble();
           markSquares([], "");
           computerPass();
         }
@@ -1503,6 +1562,7 @@ function createGame(input) {
       cancelTileDrag?.();
       cancelBoardDrag?.();
       zoomAnimation?.cancel();
+      hideScoreBubble();
       disposed = true;
     }, closeZoom,
     playTurn, recallTiles, shuffleRack, toggleExchange, passTurn, showTurnShare

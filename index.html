@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Webble</title>
   <link rel="icon" type="image/png" sizes="256x256" href="./resources/favicon.png">
-  <link rel="stylesheet" href="./style.css?v=9">
-  <script src="./app.js?v=7" defer></script>
+  <link rel="stylesheet" href="./style.css?v=10">
+  <script src="./app.js?v=8" defer></script>
 </head>
 <body>
   <main id="app">
@@ -65,7 +65,7 @@
       </header>
       <div id="scores" aria-label="Scores"></div>
       <p id="status" role="status"></p>
-      <div class="boardArea">
+      <div id="boardArea" class="boardArea">
         <section id="overviewPanel" aria-label="Full board">
           <div id="boardFrame">
             <div id="overview" class="board"></div>
@@ -85,6 +85,7 @@
             </div>
           </div>
         </section>
+        <span id="scoreBubble" aria-hidden="true" hidden></span>
       </div>
       <footer class="playControls">
         <div id="rack" role="group" aria-label="Tile rack. Drag tiles to reorder, or use Shift and the left or right arrow."></div>
