@@ -1,0 +1,996 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const DICTIONARY_PATH = "./resources/TileWordsDictionary.json";
+const MODES = ["computer", "friends", "correspondence"];
+const THEMES = ["system", "dark", "light", "paper"];
+const DIFFICULTIES = ["easy", "medium", "hard"];
+const WINNING_SCORES = [100, 200, 250, 300, 350];
+const SIZE = 15;
+const RACK = 7;
+const VALUES = {
+  A: 1, B: 3, C: 3, D: 2, E: 1, F: 4, G: 2, H: 4, I: 1, J: 8,
+  K: 5, L: 1, M: 3, N: 1, O: 1, P: 3, Q: 10, R: 1, S: 1, T: 1,
+  U: 1, V: 4, W: 4, X: 8, Y: 4, Z: 10, "?": 0
+};
+let dictionaries;
+let activeGame;
+function storageKey(mode) {
+  return "webble.save." + mode;
+}
+function loadSave(mode) {
+  try {
+    return JSON.parse(localStorage.getItem(storageKey(mode))) || null;
+  }
+  catch {
+    return null;
+  }
+}
+function saveState(state) {
+  try {
+    if (state.ended && state.gameMode !== "correspondence") {
+      localStorage.removeItem(storageKey(state.gameMode));
+    }
+    else {
+      localStorage.setItem(storageKey(state.gameMode), JSON.stringify(state));
+    }
+  }
+  catch {
+    $("storageNotice")?.remove();
+    const notice = document.createElement("p");
+    notice.id = "storageNotice";
+    notice.textContent = "Browser storage is unavailable. This game cannot be resumed after closing the page.";
+    $("setupForm").appendChild(notice);
+  }
+}
+function updateSetup() {
+  const mode = $("mode").value;
+  const computer = mode === "computer";
+  $("difficultyField").hidden = !computer;
+  $("countField").hidden = computer;
+  const hasSave = Boolean(loadSave(mode));
+  $("resume").hidden = !hasSave;
+  $("deleteSave").hidden = !hasSave;
+  const names = $("playerNames");
+  const count = computer ? 1 : Number($("playerCount").value);
+  while (names.children.length > count)
+    names.lastElementChild.remove();
+  while (names.children.length < count) {
+    const name = "Player " + (names.children.length + 1);
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.placeholder = name;
+    input.maxLength = 24;
+    label.append(name, input);
+    names.append(label);
+  }
+}
+function openMenu() {
+  if (activeGame) {
+    activeGame.save();
+    activeGame.dispose();
+    activeGame = null;
+  }
+  for (const id of ["blankPicker", "turnShare", "gameOver"]) {
+    $(id).close();
+  }
+  $("game").hidden = true;
+  $("setup").hidden = false;
+  document.documentElement.dataset.theme = $("theme").value;
+  updateSetup();
+  $("mode").focus();
+}
+function launchGame(options) {
+  document.documentElement.dataset.theme = options.theme;
+  $("overviewPanel").hidden = false;
+  $("zoomPanel").hidden = true;
+  $("setup").hidden = true;
+  $("game").hidden = false;
+  activeGame = createGame(options);
+}
+$("mode").addEventListener("change", updateSetup);
+$("playerCount").addEventListener("change", updateSetup);
+$("theme").addEventListener("change", () => {
+  document.documentElement.dataset.theme = $("theme").value;
+});
+$("menu").addEventListener("click", openMenu);
+$("deleteSave").addEventListener("click", () => {
+  if (!window.confirm("Delete the saved game for this mode?")) return;
+  localStorage.removeItem(storageKey($("mode").value));
+  updateSetup();
+});
+$("resultMenu").addEventListener("click", openMenu);
+$("gameOver").addEventListener("cancel", event => {
+  event.preventDefault();
+  openMenu();
+});
+$("closeShare").addEventListener("click", () => $("turnShare").close());
+$("copyTurn").addEventListener("click", async () => {
+  const box = $("turnLink");
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(box.value);
+    copied = true;
+  }
+  catch {
+    box.focus();
+    box.select();
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
+  }
+  $("copyResult").textContent = copied ? "Copied to the clipboard." : "Select the message above and choose Copy.";
+});
+$("game").addEventListener("click", event => {
+  const action = event.target.closest("button[data-action]")?.dataset.action;
+  if (action)
+    activeGame?.[action]();
+});
+$("setupForm").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!dictionaries)
+    return;
+  const gameMode = $("mode").value;
+  if (loadSave(gameMode) && !window.confirm("Replace the saved game for this mode?"))
+    return;
+  const difficulty = gameMode === "computer" ? $("difficulty").value : null;
+  const playerNames = [...$("playerNames").querySelectorAll("input")]
+    .map(input => input.value.trim() || input.placeholder);
+  if (difficulty)
+    playerNames.push("Computer (" + difficulty + ")");
+  launchGame({
+    gameMode, difficulty, playerNames,
+    theme: $("theme").value,
+    winningScore: Number($("winningScore").value)
+  });
+});
+$("resume").addEventListener("click", () => {
+  const savedState = loadSave($("mode").value);
+  if (dictionaries && savedState)
+    launchGame({ ...savedState, savedState });
+});
+function encodeTile(tile) {
+  return tile.blank ? tile.letter.toLowerCase() : tile.letter;
+}
+function decodeTile(code) {
+  const letter = code.toUpperCase();
+  const blank = code === "?" || code !== letter;
+  return { letter, blank, value: blank ? 0 : VALUES[letter] };
+}
+function makeTurnLink(state) {
+  const packet = {
+    v: 1,
+    id: state.gameId,
+    turn: state.turnNumber,
+    score: state.winningScore,
+    current: state.current,
+    passes: state.scoreless,
+    ended: state.ended,
+    board: state.board.flat().map(tile => tile ? encodeTile(tile) : ".").join(""),
+    bag: state.bag.map(encodeTile).join(""),
+    players: state.players.map(player => [player.name, player.score, player.rack.map(encodeTile).join("")])
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(packet));
+  const link = new URL(location.href);
+  link.hash = "turn=" + btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return link;
+}
+function readTurnLink(encoded) {
+  if (encoded.length > 8192 || !/^[A-Za-z0-9_-]+$/.test(encoded))
+    throw new Error("Invalid turn link.");
+  const bytes = Uint8Array.from(atob(encoded.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+  const packet = JSON.parse(new TextDecoder().decode(bytes));
+  const validPlayer = player => Array.isArray(player) && typeof player[0] === "string" &&
+    player[0].length > 0 && player[0].length <= 24 && Number.isSafeInteger(player[1]) &&
+    typeof player[2] === "string" && /^[A-Z?]{0,7}$/.test(player[2]);
+  if (!packet || packet.v !== 1 || typeof packet.id !== "string" || !/^[a-z0-9]{1,40}$/.test(packet.id) ||
+    !Number.isSafeInteger(packet.turn) || packet.turn < 0 ||
+    !WINNING_SCORES.includes(packet.score) || !Number.isInteger(packet.current) || packet.current < 0 ||
+    !Number.isInteger(packet.passes) || packet.passes < 0 || packet.passes > 6 ||
+    typeof packet.ended !== "boolean" ||
+    typeof packet.board !== "string" || packet.board.length !== SIZE * SIZE || !/^[A-Za-z.]+$/.test(packet.board) ||
+    typeof packet.bag !== "string" || !/^[A-Z?]{0,100}$/.test(packet.bag) ||
+    !Array.isArray(packet.players) || packet.players.length < 2 || packet.players.length > 4 ||
+    packet.current >= packet.players.length || !packet.players.every(validPlayer)) {
+    throw new Error("Invalid turn link.");
+  }
+  const board = Array.from({ length: SIZE }, (_, row) => [...packet.board.slice(row * SIZE, (row + 1) * SIZE)].map(code => code === "." ? null : decodeTile(code)));
+  return {
+    gameMode: "correspondence", gameId: packet.id, turnNumber: packet.turn, theme: $("theme").value,
+    winningScore: packet.score, current: packet.current, scoreless: packet.passes, ended: packet.ended,
+    firstMove: !board.some(row => row.some(Boolean)), board, bag: [...packet.bag].map(decodeTile),
+    players: packet.players.map(([name, score, rack]) => ({ name, score, rack: [...rack].map(decodeTile) }))
+  };
+}
+async function initialize() {
+  updateSetup();
+  try {
+    const response = await fetch(DICTIONARY_PATH);
+    if (!response.ok)
+      throw new Error("HTTP " + response.status);
+    const source = await response.json();
+    const levels = DIFFICULTIES.map(level => {
+      if (!Array.isArray(source?.[level]))
+        throw new Error("Missing " + level + " words");
+      return source[level].map(word => String(word).trim().toUpperCase().replace(/[^A-Z]/g, ""))
+        .filter(word => word.length >= 2 && word.length <= SIZE);
+    });
+    const [easy, medium, hard] = levels;
+    dictionaries = { easy: new Set(easy), medium: new Set([...easy, ...medium]), hard: new Set([...easy, ...medium, ...hard]) };
+    if (!dictionaries.hard.size)
+      throw new Error("The dictionary has no usable words");
+    $("setupStatus").textContent = "";
+    $("start").disabled = false;
+  }
+  catch (error) {
+    $("setupStatus").textContent = "Could not load resources/TileWordsDictionary.json. " + error.message;
+    return;
+  }
+  if (!location.hash.startsWith("#turn="))
+    return;
+  try {
+    const imported = readTurnLink(location.hash.slice(6));
+    const saved = loadSave("correspondence");
+    $("mode").value = "correspondence";
+    updateSetup();
+    if (saved?.gameId === imported.gameId && saved.turnNumber >= imported.turnNumber) {
+      launchGame({ ...saved, savedState: saved });
+    }
+    else if (saved && saved.gameId !== imported.gameId &&
+      !window.confirm("Replace the saved correspondence game with this turn?")) {
+      return;
+    }
+    else {
+      launchGame({ ...imported, savedState: imported });
+    }
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  catch {
+    $("setupStatus").textContent = "This correspondence turn link is invalid or incomplete.";
+  }
+}
+const DISTRIBUTION = { A: 9, B: 2, C: 2, D: 4, E: 12, F: 2, G: 3, H: 2, I: 9, J: 1, K: 1, L: 4, M: 2, N: 6, O: 8, P: 2, Q: 1, R: 6, S: 4, T: 6, U: 4, V: 2, W: 2, X: 1, Y: 2, Z: 1, "?": 2 };
+const bonuses = Array.from({ length: SIZE }, () => Array(SIZE).fill(""));
+[[0, 0], [0, 7], [0, 14], [7, 0], [7, 14], [14, 0], [14, 7], [14, 14]].forEach(([r, c]) => bonuses[r][c] = "TW");
+[[1, 1], [2, 2], [3, 3], [4, 4], [10, 10], [11, 11], [12, 12], [13, 13], [1, 13], [2, 12], [3, 11], [4, 10], [10, 4], [11, 3], [12, 2], [13, 1]].forEach(([r, c]) => bonuses[r][c] = "DW");
+bonuses[7][7] = "ST";
+[[1, 5], [1, 9], [5, 1], [5, 5], [5, 9], [5, 13], [9, 1], [9, 5], [9, 9], [9, 13], [13, 5], [13, 9]].forEach(([r, c]) => bonuses[r][c] = "TL");
+[[0, 3], [0, 11], [2, 6], [2, 8], [3, 0], [3, 7], [3, 14], [6, 2], [6, 6], [6, 8], [6, 12], [7, 3], [7, 11], [8, 2], [8, 6], [8, 8], [8, 12], [11, 0], [11, 7], [11, 14], [12, 6], [12, 8], [14, 3], [14, 11]].forEach(([r, c]) => bonuses[r][c] = "DL");
+function createGame(input) {
+  const restored = input.savedState;
+  const gameId = restored?.gameId ?? ("tw" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
+  const { gameMode, difficulty, winningScore, theme } = input;
+  const correspondence = gameMode === "correspondence";
+  const dictionary = dictionaries.hard;
+  const computerDictionary = dictionaries[difficulty];
+  const overview = $("overview");
+  const scores = $("scores");
+  const rack = $("rack");
+  let turnNumber = restored?.turnNumber ?? 0;
+  let awaitingTurn = restored?.awaitingTurn ?? false;
+  let aiThinking = false;
+  let disposed = false;
+  const board = restored?.board ?? Array.from({ length: SIZE }, () => Array(SIZE).fill(null));
+  const bag = restored?.bag ?? shuffle(Object.entries(DISTRIBUTION).flatMap(([letter, count]) => Array.from({ length: count }, () => decodeTile(letter))));
+  const players = restored?.players ?? input.playerNames.map((name, index) => ({
+    name, score: 0, rack: [], computer: gameMode === "computer" && index === 1
+  }));
+  let current = restored?.current ?? 0;
+  let selected = restored?.selected ?? null;
+  let pending = restored?.pending ?? [];
+  let viewR = restored?.viewR ?? 5;
+  let viewC = restored?.viewC ?? 5;
+  let firstMove = restored?.firstMove ?? true;
+  let scoreless = restored?.scoreless ?? 0;
+  let exchangeMode = restored?.exchangeMode ?? false;
+  let ended = restored?.ended ?? false;
+  const canAct = () => !ended && !awaitingTurn && !aiThinking && !isComputerTurn();
+  if (!restored)
+    players.forEach(draw);
+  $("gameSubtitle").textContent = (gameMode === "computer" ? "Computer · " + difficulty :
+    correspondence ? "Correspondence" : "Local friends") + " · First to " + winningScore;
+  $("shareButton").hidden = !correspondence || !awaitingTurn;
+  setStatus(awaitingTurn ? "Waiting for " + players[current].name + " to send a turn." :
+    "Tap the board to open a 5 × 5 play area.", "");
+  renderAll();
+  saveGame();
+  if (ended)
+    showResults();
+  if (isComputerTurn())
+    setTimeout(computerTurn, 500);
+  function gameState() {
+    return {
+      gameId, turnNumber, awaitingTurn, gameMode, difficulty, winningScore, theme,
+      board, bag, players, current, selected, pending, viewR, viewC,
+      firstMove, scoreless, exchangeMode, ended
+    };
+  }
+  function saveGame() {
+    saveState(gameState());
+  }
+  function showTurnShare() {
+    if (!correspondence || (!awaitingTurn && !ended))
+      return;
+    $("turnSharePrompt").textContent = ended ? "Share the final scores with the other players." :
+      "Send this message to " + players[current].name + ".";
+    $("turnLink").value = (ended ? "Tile Words game results" : "Tile Words · Your turn, " + players[current].name) +
+      "\n" + makeTurnLink(gameState()).href;
+    $("copyResult").textContent = "";
+    $("turnShare").showModal();
+  }
+  function completeTurn(actor) {
+    if (correspondence)
+      turnNumber++;
+    if (checkScoreWin(players[actor]))
+      return;
+    advanceTurn();
+    if (ended)
+      return;
+    if (correspondence) {
+      awaitingTurn = true;
+      $("shareButton").hidden = false;
+    }
+    renderAll();
+    saveGame();
+    if (correspondence) {
+      showTurnShare();
+      setStatus("Waiting for " + players[current].name + " to send a turn.", "");
+    }
+  }
+  function showResults() {
+    const ordered = [...players].sort((a, b) => b.score - a.score);
+    const winner = ordered[0].score >= winningScore ? ordered[0] : null;
+    $("resultTitle").textContent = winner ? winner.name + " wins!" : "Game Over";
+    $("results").replaceChildren(...ordered.map(player => {
+      const line = document.createElement("p");
+      line.textContent = player.name + " · " + player.score;
+      return line;
+    }));
+    $("resultShare").hidden = !correspondence;
+    $("resultShare").onclick = showTurnShare;
+    const colors = ["#e66767", "#f2d39b", "#4e91c7", "#8eaa86"];
+    $("confetti").replaceChildren(...(winner ? Array.from({ length: 24 }, (_, index) => {
+      const piece = document.createElement("i");
+      piece.style.left = (index * 4) + "%";
+      piece.style.background = colors[index % colors.length];
+      piece.style.animationDelay = (index % 7) * .09 + "s";
+      return piece;
+    }) : []));
+    $("gameOver").showModal();
+  }
+  function finishGame(finisher) {
+    ended = true;
+    const penalties = players.map(player => player.rack.reduce((total, tile) => total + tile.value, 0));
+    players.forEach((player, index) => {
+      player.score -= penalties[index];
+      if (finisher !== null && index !== finisher)
+        players[finisher].score += penalties[index];
+    });
+    concludeGame();
+  }
+  function concludeGame() {
+    setStatus("The game is complete.", "ok");
+    renderAll();
+    saveGame();
+    showResults();
+  }
+  function checkScoreWin(player) {
+    if (player.score < winningScore)
+      return false;
+    ended = true;
+    concludeGame();
+    return true;
+  }
+  function setStatus(message, kind) {
+    $("status").textContent = message;
+    $("status").className = kind;
+  }
+  function shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+  function draw(p) {
+    while (p.rack.length < RACK && bag.length)
+      p.rack.push(bag.pop());
+  }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+  }
+  function renderAll() {
+    renderScores();
+    renderOverview();
+    renderZoom();
+    renderRack();
+    for (const button of document.querySelectorAll(".controls button:not(#shareButton)"))
+      button.disabled = !canAct();
+  }
+  function renderScores() {
+    const high = Math.max(...players.map(p => p.score));
+    scores.innerHTML = players.map((p, i) => `<div class="score ${i === current ? 'active' : ''}"><b>${p.score === high ? '👑 ' : ''}${esc(p.name)}</b><span>${p.score}</span></div>`).join("");
+  }
+  function renderOverview() {
+    overview.innerHTML = "";
+    for (let r = 0; r < SIZE; r++)
+      for (let c = 0; c < SIZE; c++) {
+        const b = document.createElement("button"), tile = board[r][c], bo = bonuses[r][c];
+        b.className = "miniCell" + (bo ? " " + bo.toLowerCase() : "") + (tile ? " occupied" : "") + (r >= viewR && r < viewR + 5 && c >= viewC && c < viewC + 5 ? " focus" : "") + (r === 7 && c === 7 && !tile ? " center" : "");
+        if (tile)
+          b.textContent = tile.letter;
+        b.setAttribute("aria-label", `Row ${r + 1}, column ${c + 1}${tile ? ", " + tile.letter : ""}`);
+        b.onclick = () => openZoom(r, c);
+        overview.appendChild(b);
+      }
+  }
+  function openZoom(r, c) {
+    viewR = clamp(r - 2, 0, 10);
+    viewC = clamp(c - 2, 0, 10);
+    $("overviewPanel").hidden = true;
+    $("zoomPanel").hidden = false;
+    renderZoom();
+  }
+  function closeZoom() {
+    $("zoomPanel").hidden = true;
+    $("overviewPanel").hidden = false;
+    renderOverview();
+  }
+  function pan(dr, dc) {
+    viewR = clamp(viewR + dr, 0, 10);
+    viewC = clamp(viewC + dc, 0, 10);
+    renderZoom();
+  }
+  function clamp(v, a, b) {
+    return Math.max(a, Math.min(b, v));
+  }
+  function renderZoom() {
+    const zoomEl = document.getElementById("zoom");
+    if (!zoomEl)
+      return;
+    document.getElementById("location").textContent = `Rows ${viewR + 1}–${viewR + 5}, columns ${viewC + 1}–${viewC + 5}`;
+    document.getElementById("navUp").disabled = viewR === 0;
+    document.getElementById("navDown").disabled = viewR === SIZE - 5;
+    document.getElementById("navLeft").disabled = viewC === 0;
+    document.getElementById("navRight").disabled = viewC === SIZE - 5;
+    zoomEl.innerHTML = "";
+    for (let r = viewR; r < viewR + 5; r++)
+      for (let c = viewC; c < viewC + 5; c++) {
+        const cell = document.createElement("button"), tile = board[r][c], fresh = pending.some(x => x.r === r && x.c === c), bo = bonuses[r][c];
+        cell.className = "zoomCell " + bo.toLowerCase() + (fresh ? " pending" : "");
+        if (tile)
+          cell.innerHTML = `<span class="tile">${tile.letter}<small>${tile.value}</small></span>`;
+        else if (bo) {
+          cell.innerHTML = `<span class="bonus">${bo === "ST" ? "★" : bo}</span>`;
+        }
+        cell.setAttribute("aria-label", `Row ${r + 1}, column ${c + 1}${tile ? ", " + tile.letter : bo ? ", " + bo : ""}`);
+        cell.onclick = () => tapCell(r, c);
+        zoomEl.appendChild(cell);
+      }
+  }
+  function renderRack() {
+    rack.innerHTML = "";
+    if (awaitingTurn || ended)
+      return;
+    players[current].rack.forEach((t, i) => {
+      const b = document.createElement("button");
+      b.className = "rackTile" + (selected === i ? " selected" : "") + (exchangeMode && t.exchange ? " exchange" : "");
+      b.innerHTML = `${t.letter}<small>${t.value}</small>`;
+      b.setAttribute("aria-label", t.blank ? "Blank tile" : t.letter + ", " + t.value + " points");
+      b.setAttribute("aria-pressed", String(selected === i || Boolean(exchangeMode && t.exchange)));
+      b.onclick = () => tapRack(i);
+      rack.appendChild(b);
+    });
+  }
+  function tapRack(i) {
+    if (!canAct())
+      return;
+    if (exchangeMode) {
+      players[current].rack[i].exchange = !players[current].rack[i].exchange;
+      renderRack();
+      saveGame();
+      return;
+    }
+    selected = selected === i ? null : i;
+    renderRack();
+    saveGame();
+  }
+  function chooseBlankLetter() {
+    return new Promise(resolve => {
+      const picker = $("blankPicker");
+      const grid = $("letterGrid");
+      grid.replaceChildren();
+      $("blankCancel").onclick = () => picker.close("");
+      picker.addEventListener("close", () => resolve(picker.returnValue), { once: true });
+      picker.returnValue = "";
+      for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+        const button = document.createElement("button");
+        button.className = "letterChoice";
+        button.textContent = letter;
+        button.onclick = () => picker.close(letter);
+        grid.append(button);
+      }
+      picker.showModal();
+    });
+  }
+  async function tapCell(r, c) {
+    if (!canAct() || $("blankPicker").open || exchangeMode)
+      return;
+    const pi = pending.findIndex(x => x.r === r && x.c === c);
+    if (pi >= 0) {
+      const placed = pending[pi];
+      board[r][c] = null;
+      if (placed.tile.blank)
+        placed.tile.letter = "?";
+      players[current].rack.push(placed.tile);
+      pending.splice(pi, 1);
+      selected = null;
+      renderAll();
+      saveGame();
+      return;
+    }
+    if (board[r][c] || selected === null) {
+      setStatus(board[r][c] ? "That square is occupied." : "Select a rack tile first.", "error");
+      return;
+    }
+    const p = players[current], tile = p.rack[selected];
+    if (tile.blank) {
+      const l = await chooseBlankLetter();
+      if (!l || disposed) {
+        setStatus("Blank tile placement cancelled.", "");
+        renderRack();
+        return;
+      }
+      tile.letter = l;
+      tile.value = 0;
+    }
+    p.rack.splice(selected, 1);
+    board[r][c] = tile;
+    pending.push({ r, c, tile });
+    selected = null;
+    renderAll();
+    setStatus("Tile placed. Add tiles or play the word.", "");
+    saveGame();
+  }
+  function recallTiles() {
+    if (!canAct())
+      return;
+    for (const q of pending) {
+      board[q.r][q.c] = null;
+      if (q.tile.blank)
+        q.tile.letter = "?";
+      players[current].rack.push(q.tile);
+    }
+    pending = [];
+    selected = null;
+    renderAll();
+    setStatus("Tiles returned to the rack.", "");
+    saveGame();
+  }
+  function playTurn() {
+    if (!canAct())
+      return;
+    if (!pending.length) {
+      setStatus("Place at least one tile.", "error");
+      return;
+    }
+    const check = validateMove();
+    if (!check.ok) {
+      setStatus(check.message, "error");
+      return;
+    }
+    const actor = current;
+    players[actor].score += check.score;
+    pending = [];
+    firstMove = false;
+    scoreless = check.score === 0 ? scoreless + 1 : 0;
+    draw(players[actor]);
+    setStatus(check.words.join(", ") + " scored " + check.score + " points.", "ok");
+    completeTurn(actor);
+  }
+  function validateMove() {
+    const rows = [...new Set(pending.map(x => x.r))], cols = [...new Set(pending.map(x => x.c))];
+    if (rows.length > 1 && cols.length > 1)
+      return { ok: false, message: "All new tiles must be in one row or one column." };
+    const horizontal = rows.length === 1;
+    const fixed = horizontal ? rows[0] : cols[0], positions = pending.map(x => horizontal ? x.c : x.r), min = Math.min(...positions), max = Math.max(...positions);
+    for (let n = min; n <= max; n++) {
+      const r = horizontal ? fixed : n, c = horizontal ? n : fixed;
+      if (!board[r][c])
+        return { ok: false, message: "The word has a gap." };
+    }
+    if (firstMove && !pending.some(x => x.r === 7 && x.c === 7))
+      return { ok: false, message: "The first word must cover the center star." };
+    if (!firstMove) {
+      let connected = false;
+      for (const q of pending)
+        for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          const r = q.r + dr, c = q.c + dc;
+          if (r >= 0 && r < SIZE && c >= 0 && c < SIZE && board[r][c] && !pending.some(x => x.r === r && x.c === c))
+            connected = true;
+        }
+      if (!connected)
+        return { ok: false, message: "The new word must connect to an existing tile." };
+    }
+    const found = [], seen = new Set();
+    for (const q of pending) {
+      for (const dir of [[0, 1], [1, 0]]) {
+        const w = readWord(q.r, q.c, ...dir);
+        const key = w.cells.map(x => x.r + ":" + x.c).join("|");
+        if (w.word.length > 1 && !seen.has(key)) {
+          seen.add(key);
+          found.push(w);
+        }
+      }
+    }
+    if (!found.length)
+      return { ok: false, message: "The move must make a word with at least two letters." };
+    const invalid = found.filter(w => !dictionary.has(w.word));
+    if (invalid.length)
+      return { ok: false, message: "Not in dictionary: " + invalid.map(x => x.word).join(", ") };
+    let score = found.reduce((s, w) => s + scoreWord(w), 0);
+    if (pending.length === 7)
+      score += 50;
+    return { ok: true, score, words: found.map(x => x.word) };
+  }
+  function readWord(r, c, dr, dc) {
+    while (r - dr >= 0 && r - dr < SIZE && c - dc >= 0 && c - dc < SIZE && board[r - dr][c - dc]) {
+      r -= dr;
+      c -= dc;
+    }
+    const cells = [], letters = [];
+    while (r >= 0 && r < SIZE && c >= 0 && c < SIZE && board[r][c]) {
+      cells.push({ r, c });
+      letters.push(board[r][c].letter);
+      r += dr;
+      c += dc;
+    }
+    return { word: letters.join(""), cells };
+  }
+  function scoreWord(w) {
+    let sum = 0, mult = 1;
+    for (const x of w.cells) {
+      const fresh = pending.some(q => q.r === x.r && q.c === x.c), b = fresh ? bonuses[x.r][x.c] : "", v = board[x.r][x.c].value;
+      sum += v * (b === "DL" ? 2 : b === "TL" ? 3 : 1);
+      if (b === "DW" || b === "ST")
+        mult *= 2;
+      if (b === "TW")
+        mult *= 3;
+    }
+    return sum * mult;
+  }
+  function toggleExchange() {
+    if (!canAct())
+      return;
+    selected = null;
+    if (pending.length) {
+      setStatus("Recall placed tiles before an exchange.", "error");
+      return;
+    }
+    if (bag.length < 7) {
+      setStatus("At least 7 tiles must remain in the bag.", "error");
+      return;
+    }
+    if (!exchangeMode) {
+      exchangeMode = true;
+      players[current].rack.forEach(t => t.exchange = false);
+      setStatus("Select tiles, then select Exchange again.", "");
+      renderRack();
+      saveGame();
+      return;
+    }
+    const actor = current, p = players[current], out = p.rack.filter(t => t.exchange);
+    if (!out.length) {
+      exchangeMode = false;
+      setStatus("No tiles were selected.", "error");
+      renderRack();
+      saveGame();
+      return;
+    }
+    p.rack = p.rack.filter(t => !t.exchange);
+    out.forEach(t => {
+      delete t.exchange;
+      if (t.blank)
+        t.letter = "?";
+      bag.unshift(t);
+    });
+    if (gameMode !== "correspondence")
+      shuffle(bag);
+    draw(p);
+    exchangeMode = false;
+    scoreless++;
+    setStatus(out.length + " tile" + (out.length === 1 ? "" : "s") + " exchanged.", "");
+    completeTurn(actor);
+  }
+  function passTurn() {
+    if (!canAct())
+      return;
+    if (pending.length)
+      recallTiles();
+    const actor = current;
+    exchangeMode = false;
+    scoreless++;
+    setStatus(players[current].name + " passed.", "");
+    completeTurn(actor);
+  }
+  function advanceTurn() {
+    if (players[current].rack.length === 0 && bag.length === 0) {
+      finishGame(current);
+      return;
+    }
+    if (scoreless >= 6) {
+      finishGame(null);
+      return;
+    }
+    current = (current + 1) % players.length;
+    selected = null;
+    players[current].rack.forEach(t => delete t.exchange);
+    if (isComputerTurn())
+      setTimeout(computerTurn, 650);
+  }
+  function isComputerTurn() {
+    return gameMode === "computer" && players[current]?.computer && !ended;
+  }
+  function computerTurn() {
+    if (disposed || !isComputerTurn() || aiThinking || ended)
+      return;
+    aiThinking = true;
+    const bonusChance = difficulty === "hard" ? .90 : difficulty === "medium" ? .75 : .50;
+    const considerPremiumSpaces = Math.random() < bonusChance;
+    renderAll();
+    setStatus(players[current].name + " is thinking…", "");
+    setTimeout(() => {
+      if (disposed)
+        return;
+      try {
+        const moves = findComputerMoves(players[current].rack, considerPremiumSpaces);
+        if (moves.length) {
+          const move = chooseComputerMove(moves);
+          applyComputerMove(move);
+        }
+        else if (bag.length >= 7 && shouldComputerExchange(players[current].rack)) {
+          computerExchange();
+        }
+        else {
+          computerPass();
+        }
+      }
+      catch (e) {
+        console.log("Computer turn error: " + e);
+        computerPass();
+      }
+      finally {
+        aiThinking = false;
+        renderAll();
+      }
+    }, 30);
+  }
+  function findComputerMoves(rackTiles, considerPremiumSpaces) {
+    const counts = {};
+    let blanks = 0;
+    rackTiles.forEach(t => t.blank ? blanks++ : counts[t.letter] = (counts[t.letter] || 0) + 1);
+    const anchors = [];
+    for (let r = 0; r < SIZE; r++)
+      for (let c = 0; c < SIZE; c++) {
+        const tile = board[r][c];
+        if (tile || hasNeighbor(r, c))
+          anchors.push({ r, c, letter: tile?.letter });
+      }
+    const moves = [], limit = difficulty === "hard" ? 180 : difficulty === "medium" ? 90 : 45;
+    for (const word of computerDictionary) {
+      if (firstMove && word.length > rackTiles.length)
+        continue;
+      for (const [dr, dc] of [[0, 1], [1, 0]]) {
+        const starts = [];
+        if (firstMove) {
+          for (let k = 0; k < word.length; k++)
+            starts.push([7 - k * dr, 7 - k * dc]);
+        }
+        else {
+          for (const { r, c, letter } of anchors)
+            for (let k = 0; k < word.length; k++)
+              if (!letter || word[k] === letter)
+                starts.push([r - k * dr, c - k * dc]);
+        }
+        const seen = new Set();
+        for (const [sr, sc] of starts) {
+          const key = sr + "," + sc;
+          if (seen.has(key))
+            continue;
+          seen.add(key);
+          const m = evaluateComputerPlacement(word, sr, sc, dr, dc, counts, blanks, considerPremiumSpaces);
+          if (m)
+            moves.push(m);
+        }
+      }
+      if (moves.length > limit * 4) {
+        moves.sort((a, b) => b.score - a.score);
+        moves.length = limit * 2;
+      }
+    }
+    return moves.sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+  function hasNeighbor(r, c) {
+    return [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dr, dc]) => {
+      const rr = r + dr, cc = c + dc;
+      return rr >= 0 && rr < SIZE && cc >= 0 && cc < SIZE && board[rr][cc];
+    });
+  }
+  function evaluateComputerPlacement(word, sr, sc, dr, dc, baseCounts, baseBlanks, considerPremiumSpaces) {
+    const er = sr + dr * (word.length - 1), ec = sc + dc * (word.length - 1);
+    if (sr < 0 || sc < 0 || er >= SIZE || ec >= SIZE)
+      return null;
+    const pr = sr - dr, pc = sc - dc, nr = er + dr, nc = ec + dc;
+    if (pr >= 0 && pc >= 0 && pr < SIZE && pc < SIZE && board[pr][pc] || nr >= 0 && nc >= 0 && nr < SIZE && nc < SIZE && board[nr][nc])
+      return null;
+    const counts = { ...baseCounts }, placed = [];
+    let blanks = baseBlanks, connected = firstMove;
+    for (let i = 0; i < word.length; i++) {
+      const r = sr + dr * i, c = sc + dc * i, l = word[i], old = board[r][c];
+      if (old) {
+        if (old.letter !== l)
+          return null;
+        connected = true;
+      }
+      else {
+        let blank = false;
+        if (counts[l] > 0)
+          counts[l]--;
+        else if (blanks > 0) {
+          blanks--;
+          blank = true;
+        }
+        else
+          return null;
+        placed.push({ r, c, letter: l, blank, value: blank ? 0 : VALUES[l] });
+        if (hasNeighbor(r, c))
+          connected = true;
+      }
+    }
+    if (!placed.length || !connected || firstMove && !placed.some(q => q.r === 7 && q.c === 7))
+      return null;
+    const placedMap = new Map(placed.map(q => [q.r + ":" + q.c, q]));
+    let actualScore = scoreVirtualWord(sr, sc, dr, dc, placedMap, true), score = scoreVirtualWord(sr, sc, dr, dc, placedMap, considerPremiumSpaces), crossWords = [];
+    for (const q of placed) {
+      const cross = readVirtualWord(q.r, q.c, dc, dr, placedMap);
+      if (cross.word.length > 1) {
+        if (!dictionary.has(cross.word))
+          return null;
+        actualScore += scoreVirtualCells(cross.cells, placedMap, true);
+        score += scoreVirtualCells(cross.cells, placedMap, considerPremiumSpaces);
+        crossWords.push(cross.word);
+      }
+    }
+    if (placed.length === 7) {
+      score += 50;
+      actualScore += 50;
+    }
+    return { word, score, actualScore, placed, crossWords };
+  }
+  function virtualTile(r, c, map) {
+    return map.get(r + ":" + c) || board[r][c];
+  }
+  function readVirtualWord(r, c, dr, dc, map) {
+    while (r - dr >= 0 && r - dr < SIZE && c - dc >= 0 && c - dc < SIZE && virtualTile(r - dr, c - dc, map)) {
+      r -= dr;
+      c -= dc;
+    }
+    const cells = [], letters = [];
+    while (r >= 0 && r < SIZE && c >= 0 && c < SIZE) {
+      const t = virtualTile(r, c, map);
+      if (!t)
+        break;
+      cells.push({ r, c });
+      letters.push(t.letter);
+      r += dr;
+      c += dc;
+    }
+    return { word: letters.join(""), cells };
+  }
+  function scoreVirtualWord(sr, sc, dr, dc, map, considerPremiumSpaces = true) {
+    return scoreVirtualCells(readVirtualWord(sr, sc, dr, dc, map).cells, map, considerPremiumSpaces);
+  }
+  function scoreVirtualCells(cells, map, considerPremiumSpaces = true) {
+    let sum = 0, mult = 1;
+    for (const x of cells) {
+      const fresh = map.has(x.r + ":" + x.c), b = fresh && considerPremiumSpaces ? bonuses[x.r][x.c] : "", v = virtualTile(x.r, x.c, map).value;
+      sum += v * (b === "DL" ? 2 : b === "TL" ? 3 : 1);
+      if (b === "DW" || b === "ST")
+        mult *= 2;
+      if (b === "TW")
+        mult *= 3;
+    }
+    return sum * mult;
+  }
+  function chooseComputerMove(moves) {
+    if (difficulty === "hard") {
+      const best = moves[0].score;
+      const tactical = moves.filter(m => m.score >= best - 2);
+      return tactical[Math.floor(Math.random() * Math.min(3, tactical.length))];
+    }
+    if (difficulty === "medium") {
+      const top = moves.slice(0, Math.min(8, moves.length));
+      return top[Math.floor(Math.random() * top.length)];
+    }
+    const playable = moves.filter(m => m.score <= Math.max(12, moves[0].score * .55));
+    const pool = (playable.length ? playable : moves.slice(Math.floor(moves.length / 2))).slice(0, 20);
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+  function applyComputerMove(move) {
+    const p = players[current];
+    for (const q of move.placed) {
+      let i = q.blank ? p.rack.findIndex(t => t.blank) : p.rack.findIndex(t => !t.blank && t.letter === q.letter);
+      if (i < 0)
+        i = p.rack.findIndex(t => t.blank);
+      const tile = p.rack.splice(i, 1)[0];
+      if (tile.blank) {
+        tile.letter = q.letter;
+        tile.value = 0;
+      }
+      board[q.r][q.c] = tile;
+      pending.push({ r: q.r, c: q.c, tile });
+    }
+    const awardedScore = move.actualScore ?? move.score;
+    p.score += awardedScore;
+    pending = [];
+    firstMove = false;
+    scoreless = awardedScore === 0 ? scoreless + 1 : 0;
+    draw(p);
+    setStatus(p.name + " played " + move.word + (move.crossWords.length ? " (also " + move.crossWords.join(", ") + ")" : "") + " for " + awardedScore + " points.", "ok");
+    if (checkScoreWin(p))
+      return;
+    advanceTurn();
+    if (!ended) {
+      renderAll();
+      saveGame();
+    }
+  }
+  function shouldComputerExchange(rackTiles) {
+    const vowels = rackTiles.filter(t => "AEIOU".includes(t.letter)).length;
+    return difficulty === "easy" ? Math.random() < .35 : vowels === 0 || vowels >= 6 || rackTiles.filter(t => t.value >= 8).length >= 3;
+  }
+  function computerExchange() {
+    const p = players[current], keep = difficulty === "hard" ? "AEINRST" : "AEIRST", out = [];
+    for (let i = p.rack.length - 1; i >= 0; i--) {
+      const t = p.rack[i];
+      if (out.length < 3 && !keep.includes(t.letter)) {
+        out.push(...p.rack.splice(i, 1));
+      }
+    }
+    if (!out.length)
+      out.push(p.rack.pop());
+    out.forEach(t => {
+      if (t.blank)
+        t.letter = "?";
+      bag.unshift(t);
+    });
+    shuffle(bag);
+    draw(p);
+    scoreless++;
+    setStatus(p.name + " exchanged " + out.length + " tile" + (out.length === 1 ? "" : "s") + ".", "");
+    advanceTurn();
+    if (!ended) {
+      renderAll();
+      saveGame();
+    }
+  }
+  function computerPass() {
+    scoreless++;
+    setStatus(players[current].name + " passed.", "");
+    advanceTurn();
+    if (!ended) {
+      renderAll();
+      saveGame();
+    }
+  }
+  return {
+    save: saveGame, dispose: () => {
+      disposed = true;
+    }, closeZoom,
+    panUp: () => pan(-1, 0), panDown: () => pan(1, 0),
+    panLeft: () => pan(0, -1), panRight: () => pan(0, 1),
+    playTurn, recallTiles, toggleExchange, passTurn, showTurnShare
+  };
+}
+initialize();
