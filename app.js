@@ -156,7 +156,24 @@ function encodeTile(tile) {
 function decodeTile(code) {
   const letter = code.toUpperCase();
   const blank = code === "?" || code !== letter;
-  return { letter, blank, value: blank ? 0 : VALUES[letter] };
+  return { letter, blank, value: blank ? 0 : VALUES[letter], texture: randomTexture() };
+}
+const TILE_CROPS = [
+  [33, 28, 149, 167], [217, 29, 148, 166], [398, 28, 150, 166],
+  [35, 214, 150, 167], [218, 215, 148, 166], [400, 214, 149, 166],
+  [31, 399, 152, 169], [217, 404, 147, 166], [402, 404, 151, 168]
+];
+function randomTexture() {
+  return Math.floor(Math.random() * TILE_CROPS.length);
+}
+function applyTileTexture(element, tile) {
+  // The sheet has uneven gutters, so size and align each crop independently.
+  const [x, y, width, height] = TILE_CROPS[tile.texture];
+  element.style.backgroundSize = `${581 / width * 100}% ${600 / height * 100}%`;
+  element.style.backgroundPosition = `${x / (581 - width) * 100}% ${y / (600 - height) * 100}%`;
+}
+function gameTiles(board, bag, players) {
+  return [...board.flat().filter(Boolean), ...bag, ...players.flatMap(player => player.rack)];
 }
 function makeTurnLink(state) {
   const packet = {
@@ -169,7 +186,8 @@ function makeTurnLink(state) {
     ended: state.ended,
     board: state.board.flat().map(tile => tile ? encodeTile(tile) : ".").join(""),
     bag: state.bag.map(encodeTile).join(""),
-    players: state.players.map(player => [player.name, player.score, player.rack.map(encodeTile).join("")])
+    players: state.players.map(player => [player.name, player.score, player.rack.map(encodeTile).join("")]),
+    textures: gameTiles(state.board, state.bag, state.players).map(tile => tile.texture).join("")
   };
   const bytes = new TextEncoder().encode(JSON.stringify(packet));
   const link = new URL(location.href);
@@ -196,11 +214,18 @@ function readTurnLink(encoded) {
     throw new Error("Invalid turn link.");
   }
   const board = Array.from({ length: SIZE }, (_, row) => [...packet.board.slice(row * SIZE, (row + 1) * SIZE)].map(code => code === "." ? null : decodeTile(code)));
+  const bag = [...packet.bag].map(decodeTile);
+  const players = packet.players.map(([name, score, rack]) => ({ name, score, rack: [...rack].map(decodeTile) }));
+  if (packet.textures !== undefined) {
+    const tiles = gameTiles(board, bag, players);
+    if (typeof packet.textures !== "string" || !/^[0-8]*$/.test(packet.textures) ||
+        packet.textures.length !== tiles.length) throw new Error("Invalid tile textures.");
+    tiles.forEach((tile, index) => { tile.texture = Number(packet.textures[index]); });
+  }
   return {
     gameMode: "correspondence", gameId: packet.id, turnNumber: packet.turn, theme: $("theme").value,
     winningScore: packet.score, current: packet.current, scoreless: packet.passes, ended: packet.ended,
-    firstMove: !board.some(row => row.some(Boolean)), board, bag: [...packet.bag].map(decodeTile),
-    players: packet.players.map(([name, score, rack]) => ({ name, score, rack: [...rack].map(decodeTile) }))
+    firstMove: !board.some(row => row.some(Boolean)), board, bag, players
   };
 }
 async function initialize() {
@@ -265,6 +290,10 @@ function createGame(input) {
   const dictionary = dictionaries.hard;
   const computerDictionary = dictionaries[difficulty];
   const overview = $("overview");
+  const magnifier = $("magnifier");
+  const zoom = $("zoom");
+  const zoomLens = $("zoomLens");
+  const zoomViewport = $("zoomViewport");
   const scores = $("scores");
   const rack = $("rack");
   let turnNumber = restored?.turnNumber ?? 0;
@@ -286,14 +315,21 @@ function createGame(input) {
   let exchangeMode = restored?.exchangeMode ?? false;
   let ended = restored?.ended ?? false;
   let cancelTileDrag;
+  let cancelBoardDrag;
+  let zoomAnimation;
   const canAct = () => !ended && !awaitingTurn && !aiThinking && !isComputerTurn();
   if (!restored)
     players.forEach(draw);
+  for (const tile of gameTiles(board, bag, players)) {
+    if (!Number.isInteger(tile.texture) || !TILE_CROPS[tile.texture]) tile.texture = randomTexture();
+  }
+  for (const placement of pending) placement.tile = board[placement.r][placement.c];
+  bindBoardControls();
   $("gameSubtitle").textContent = (gameMode === "computer" ? "Computer · " + difficulty :
     correspondence ? "Correspondence" : "Local friends") + " · First to " + winningScore;
   $("shareButton").hidden = !correspondence || !awaitingTurn;
   setStatus(awaitingTurn ? "Waiting for " + players[current].name + " to send a turn." :
-    "Tap the board to zoom. Drag a tile or tap it, then tap a square.", "");
+    "Drag the lens to position it. Tap to zoom.", "");
   renderAll();
   saveGame();
   if (ended)
@@ -402,6 +438,7 @@ function createGame(input) {
     return String(s).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   }
   function renderAll() {
+    cancelBoardDrag?.();
     renderScores();
     renderOverview();
     renderZoom();
@@ -415,69 +452,199 @@ function createGame(input) {
   }
   function renderOverview() {
     overview.innerHTML = "";
-    overview.style.setProperty("--lens-row", viewR);
-    overview.style.setProperty("--lens-column", viewC);
+    positionMagnifier(viewR, viewC);
     for (let r = 0; r < SIZE; r++)
       for (let c = 0; c < SIZE; c++) {
-        const b = document.createElement("button"), tile = board[r][c], bo = bonuses[r][c];
-        b.className = "miniCell" + (bo ? " " + bo.toLowerCase() : "") + (tile ? " occupied" : "") + (r === 7 && c === 7 && !tile ? " center" : "");
-        if (tile)
-          b.textContent = tile.letter;
-        b.setAttribute("aria-label", `Row ${r + 1}, column ${c + 1}${tile ? ", " + tile.letter : ""}`);
-        b.dataset.row = r;
-        b.dataset.column = c;
-        b.onclick = () => {
+        const tile = board[r][c], bonus = bonuses[r][c];
+        const cell = document.createElement("button");
+        cell.className = "miniCell" + (bonus ? " " + bonus.toLowerCase() : "") +
+          (tile ? " occupied" : "") + (r === 7 && c === 7 && !tile ? " center" : "");
+        if (tile) {
+          cell.textContent = tile.letter;
+          applyTileTexture(cell, tile);
+        }
+        labelSquare(cell, r, c, tile);
+        cell.onclick = () => {
           if (selected !== null && !exchangeMode && canAct()) return tapCell(r, c);
           openZoom(r, c);
         };
-        overview.appendChild(b);
+        overview.appendChild(cell);
       }
   }
-  function openZoom(r, c) {
-    viewR = clamp(r - 2, 0, 10);
-    viewC = clamp(c - 2, 0, 10);
+
+  function labelSquare(cell, row, column, tile) {
+    const label = tile?.letter || bonuses[row][column];
+    cell.setAttribute("aria-label", `Row ${row + 1}, column ${column + 1}${label ? ", " + label : ""}`);
+    cell.dataset.row = row;
+    cell.dataset.column = column;
+  }
+
+  function positionMagnifier(row, column) {
+    magnifier.style.setProperty("--lens-row", row);
+    magnifier.style.setProperty("--lens-column", column);
+  }
+
+  function openZoom(row = viewR + 2, column = viewC + 2) {
+    const source = magnifier.getBoundingClientRect();
+    const matches = row === viewR + 2 && column === viewC + 2;
+    viewR = clamp(row - 2, 0, SIZE - 5);
+    viewC = clamp(column - 2, 0, SIZE - 5);
     $("overviewPanel").hidden = true;
     $("zoomPanel").hidden = false;
     renderZoom();
+    const target = zoomLens.getBoundingClientRect();
+    if (matches && target.width) {
+      const scale = source.width / target.width;
+      animateZoom(zoomLens, [
+        { transform: `translate(${source.left - target.left}px, ${source.top - target.top}px) scale(${scale})`, opacity: .6 },
+        { transform: "none", opacity: 1 }
+      ]);
+    } else {
+      animateZoom(zoomLens, [{ transform: "scale(.9)", opacity: .6 }, { transform: "none", opacity: 1 }]);
+    }
+    zoomLens.focus({ preventScroll: true });
+    saveGame();
   }
+
   function closeZoom() {
+    cancelBoardDrag?.();
     $("zoomPanel").hidden = true;
     $("overviewPanel").hidden = false;
     renderOverview();
+    animateZoom(magnifier, [{ transform: "scale(1.25)", opacity: .55 }, { transform: "none", opacity: 1 }]);
+    magnifier.focus({ preventScroll: true });
   }
-  function pan(dr, dc) {
-    viewR = clamp(viewR + dr, 0, 10);
-    viewC = clamp(viewC + dc, 0, 10);
-    renderZoom();
+
+  function animateZoom(element, frames) {
+    zoomAnimation?.cancel();
+    if (element.animate && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      zoomAnimation = element.animate(frames, { duration: 230, easing: "cubic-bezier(.2,.7,.25,1)" });
+    }
   }
-  function clamp(v, a, b) {
-    return Math.max(a, Math.min(b, v));
+
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
   }
+
+  function setZoomPosition(row, column) {
+    zoom.style.setProperty("--zoom-row", row);
+    zoom.style.setProperty("--zoom-column", column);
+  }
+
+  function updateZoomWindow() {
+    setZoomPosition(viewR, viewC);
+    $("location").textContent = `Rows ${viewR + 1}–${viewR + 5}, columns ${viewC + 1}–${viewC + 5} · Drag to pan`;
+    for (const cell of zoom.children) {
+      const row = Number(cell.dataset.row), column = Number(cell.dataset.column);
+      const inView = row >= viewR && row < viewR + 5 && column >= viewC && column < viewC + 5;
+      cell.tabIndex = inView ? 0 : -1;
+      cell.setAttribute("aria-hidden", String(!inView));
+    }
+  }
+
   function renderZoom() {
-    const zoomEl = document.getElementById("zoom");
-    if (!zoomEl)
-      return;
-    document.getElementById("location").textContent = `Rows ${viewR + 1}–${viewR + 5}, columns ${viewC + 1}–${viewC + 5}`;
-    document.getElementById("navUp").disabled = viewR === 0;
-    document.getElementById("navDown").disabled = viewR === SIZE - 5;
-    document.getElementById("navLeft").disabled = viewC === 0;
-    document.getElementById("navRight").disabled = viewC === SIZE - 5;
-    zoomEl.innerHTML = "";
-    for (let r = viewR; r < viewR + 5; r++)
-      for (let c = viewC; c < viewC + 5; c++) {
-        const cell = document.createElement("button"), tile = board[r][c], fresh = pending.some(x => x.r === r && x.c === c), bo = bonuses[r][c];
-        cell.className = "zoomCell " + bo.toLowerCase() + (fresh ? " pending" : "");
-        if (tile)
-          cell.innerHTML = `<span class="tile">${tile.letter}<small>${tile.value}</small></span>`;
-        else if (bo) {
-          cell.innerHTML = `<span class="bonus">${bo === "ST" ? "★" : bo}</span>`;
+    zoom.innerHTML = "";
+    for (let r = 0; r < SIZE; r++)
+      for (let c = 0; c < SIZE; c++) {
+        const tile = board[r][c], bonus = bonuses[r][c];
+        const cell = document.createElement("button");
+        cell.className = "zoomCell " + bonus.toLowerCase() + (pending.some(x => x.r === r && x.c === c) ? " pending" : "");
+        if (tile) {
+          const face = document.createElement("span");
+          face.className = "tile";
+          face.innerHTML = `${tile.letter}<small>${tile.value}</small>`;
+          applyTileTexture(face, tile);
+          cell.appendChild(face);
+        } else if (bonus) {
+          cell.innerHTML = `<span class="bonus">${bonus === "ST" ? "★" : bonus}</span>`;
         }
-        cell.setAttribute("aria-label", `Row ${r + 1}, column ${c + 1}${tile ? ", " + tile.letter : bo ? ", " + bo : ""}`);
-        cell.dataset.row = r;
-        cell.dataset.column = c;
-        cell.onclick = () => tapCell(r, c);
-        zoomEl.appendChild(cell);
+        labelSquare(cell, r, c, tile);
+        cell.onclick = event => {
+          if (!event?.detail || !cell.dataset.dragged) return tapCell(r, c);
+        };
+        zoom.appendChild(cell);
       }
+    updateZoomWindow();
+  }
+
+  function boardSquareAt(x, y) {
+    return document.elementsFromPoint(x, y).find(element => element.matches(".miniCell, .zoomCell"));
+  }
+
+  function bindBoardControls() {
+    magnifier.onclick = event => {
+      if (event.detail && magnifier.dataset.dragged) return;
+      if (event.detail && selected !== null && !exchangeMode && canAct()) {
+        const square = boardSquareAt(event.clientX, event.clientY);
+        if (square) return tapCell(Number(square.dataset.row), Number(square.dataset.column));
+      }
+      openZoom();
+    };
+    magnifier.onpointerdown = event => dragBoardView(event, magnifier, overview, positionMagnifier, 1);
+    zoom.onpointerdown = event => {
+      const cell = event.target.closest(".zoomCell");
+      if (cell) dragBoardView(event, cell, zoomViewport, setZoomPosition, -1);
+    };
+    const directions = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+    zoomLens.onkeydown = event => {
+      if (!directions[event.key]) return;
+      event.preventDefault();
+      const [dr, dc] = directions[event.key];
+      zoomLens.focus({ preventScroll: true });
+      viewR = clamp(viewR + dr, 0, SIZE - 5);
+      viewC = clamp(viewC + dc, 0, SIZE - 5);
+      updateZoomWindow();
+      saveGame();
+    };
+  }
+
+  function dragBoardView(event, source, surface, update, direction) {
+    delete source.dataset.dragged;
+    if (event.button !== 0 || !event.isPrimary || cancelBoardDrag || cancelTileDrag) return;
+    zoomAnimation?.cancel();
+    const { pointerId, clientX: startX, clientY: startY } = event;
+    const { width } = surface.getBoundingClientRect();
+    const cellWidth = direction > 0 ? (width - 3) / SIZE : width / 5;
+    if (cellWidth <= 0) return;
+
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    const movingLayer = direction > 0 ? magnifier : zoom;
+    let row = viewR;
+    let column = viewC;
+    source.setPointerCapture(pointerId);
+
+    function stop(commit) {
+      listeners.abort();
+      if (source.hasPointerCapture(pointerId)) source.releasePointerCapture(pointerId);
+      movingLayer.classList.remove("is-moving");
+      cancelBoardDrag = undefined;
+      if (!source.dataset.dragged) return;
+      if (commit) {
+        viewR = Math.round(row);
+        viewC = Math.round(column);
+        saveGame();
+      }
+      update(viewR, viewC);
+      if (direction < 0) updateZoomWindow();
+    }
+
+    cancelBoardDrag = () => stop(false);
+    source.addEventListener("pointermove", move => {
+      if (move.pointerId !== pointerId) return;
+      const dx = move.clientX - startX, dy = move.clientY - startY;
+      if (!source.dataset.dragged && Math.hypot(dx, dy) < 6) return;
+      source.dataset.dragged = "true";
+      movingLayer.classList.add("is-moving");
+      row = clamp(viewR + direction * dy / cellWidth, 0, SIZE - 5);
+      column = clamp(viewC + direction * dx / cellWidth, 0, SIZE - 5);
+      update(row, column);
+    }, options);
+    source.addEventListener("pointerup", up => {
+      if (up.pointerId === pointerId) stop(true);
+    }, options);
+    source.addEventListener("pointercancel", cancelBoardDrag, options);
+    source.addEventListener("lostpointercapture", cancelBoardDrag, options);
   }
   function renderRack() {
     cancelTileDrag?.();
@@ -488,6 +655,7 @@ function createGame(input) {
       const b = document.createElement("button");
       b.className = "rackTile" + (selected === i ? " selected" : "") + (exchangeMode && t.exchange ? " exchange" : "");
       b.innerHTML = `${t.letter}<small>${t.value}</small>`;
+      applyTileTexture(b, t);
       b.setAttribute("aria-label", t.blank ? "Blank tile" : t.letter + ", " + t.value + " points");
       b.setAttribute("aria-pressed", String(selected === i || Boolean(exchangeMode && t.exchange)));
       b.onpointerdown = event => startTileDrag(event, i);
@@ -502,7 +670,7 @@ function createGame(input) {
     const tile = event.currentTarget;
     delete tile.dataset.dragged;
     if (event.button !== 0 || !event.isPrimary || !canAct() || exchangeMode ||
-        $("blankPicker").open || cancelTileDrag) return;
+        $("blankPicker").open || cancelTileDrag || cancelBoardDrag) return;
 
     const { pointerId, clientX: startX, clientY: startY } = event;
     const listeners = new AbortController();
@@ -510,10 +678,6 @@ function createGame(input) {
     let ghost;
     let target;
     tile.setPointerCapture(pointerId);
-
-    function squareAt(x, y) {
-      return document.elementFromPoint(x, y)?.closest(".miniCell, .zoomCell");
-    }
 
     function stop() {
       listeners.abort();
@@ -544,13 +708,13 @@ function createGame(input) {
       ghost.style.left = x + "px";
       ghost.style.top = (y - (event.pointerType === "touch" ? 24 : 0)) + "px";
       target?.classList.remove("dropTarget");
-      target = squareAt(x, y);
+      target = boardSquareAt(x, y);
       target?.classList.add("dropTarget");
     }, options);
 
     tile.addEventListener("pointerup", async up => {
       if (up.pointerId !== pointerId) return;
-      const square = ghost && squareAt(up.clientX, up.clientY);
+      const square = ghost && boardSquareAt(up.clientX, up.clientY);
       stop();
       if (square) {
         const row = Number(square.dataset.row);
@@ -1075,10 +1239,10 @@ function createGame(input) {
   return {
     save: saveGame, dispose: () => {
       cancelTileDrag?.();
+      cancelBoardDrag?.();
+      zoomAnimation?.cancel();
       disposed = true;
     }, closeZoom,
-    panUp: () => pan(-1, 0), panDown: () => pan(1, 0),
-    panLeft: () => pan(0, -1), panRight: () => pan(0, 1),
     playTurn, recallTiles, toggleExchange, passTurn, showTurnShare
   };
 }
