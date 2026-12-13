@@ -1,18 +1,18 @@
 <!doctype html>
-<html lang="en" data-theme="system">
+<html lang="en" data-theme="paper">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Tile Words</title>
+  <title>Webble</title>
+  <link rel="icon" type="image/png" sizes="256x256" href="./resources/favicon.png">
   <link rel="stylesheet" href="./style.css">
   <script src="./app.js" defer></script>
-  <link rel="icon" type="image/x-icon" href="/resources/favicon.png">
 </head>
 <body>
   <main id="app">
     <section id="setup" aria-labelledby="setupTitle">
       <form id="setupForm">
-        <h1 id="setupTitle">Tile Words</h1>
+        <h1 id="setupTitle">Webble</h1>
         <label>Game mode
           <select id="mode">
             <option value="computer">Play vs Computer</option>
@@ -36,10 +36,8 @@
         </label>
         <label>Theme
           <select id="theme">
-            <option value="system">System</option>
+            <option value="paper" selected>Paper</option>
             <option value="dark">Dark</option>
-            <option value="light">Light</option>
-            <option value="paper">Paper</option>
           </select>
         </label>
         <label>Winning score
@@ -60,9 +58,9 @@
         <p id="setupStatus" role="status">Loading dictionary…</p>
       </form>
     </section>
-    <section id="game" aria-label="Tile Words game" hidden>
+    <section id="game" aria-label="Webble game" hidden>
       <header class="gameHeader">
-        <div><h1>Tile Words</h1><p id="gameSubtitle"></p></div>
+        <div><h1>Webble</h1><p id="gameSubtitle"></p></div>
         <button id="menu" class="control secondary">Menu</button>
       </header>
       <div id="scores" aria-label="Scores"></div>

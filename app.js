@@ -2,7 +2,6 @@
 const $ = id => document.getElementById(id);
 const DICTIONARY_PATH = "./resources/TileWordsDictionary.json";
 const MODES = ["computer", "friends", "correspondence"];
-const THEMES = ["system", "dark", "light", "paper"];
 const DIFFICULTIES = ["easy", "medium", "hard"];
 const WINNING_SCORES = [100, 200, 250, 300, 350];
 const SIZE = 15;
@@ -80,12 +79,13 @@ function openMenu() {
   $("mode").focus();
 }
 function launchGame(options) {
-  document.documentElement.dataset.theme = options.theme;
+  const theme = options.theme === "dark" ? "dark" : "paper";
+  document.documentElement.dataset.theme = theme;
   $("overviewPanel").hidden = false;
   $("zoomPanel").hidden = true;
   $("setup").hidden = true;
   $("game").hidden = false;
-  activeGame = createGame(options);
+  activeGame = createGame({ ...options, theme });
 }
 $("mode").addEventListener("change", updateSetup);
 $("playerCount").addEventListener("change", updateSetup);
@@ -314,7 +314,7 @@ function createGame(input) {
       return;
     $("turnSharePrompt").textContent = ended ? "Share the final scores with the other players." :
       "Send this message to " + players[current].name + ".";
-    $("turnLink").value = (ended ? "Tile Words game results" : "Tile Words · Your turn, " + players[current].name) +
+    $("turnLink").value = (ended ? "Webble game results" : "Webble · Your turn, " + players[current].name) +
       "\n" + makeTurnLink(gameState()).href;
     $("copyResult").textContent = "";
     $("turnShare").showModal();
