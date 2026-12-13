@@ -141,8 +141,10 @@ h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 800; line-height: 1.05; }
 #zoomPanel { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 3px; }
 .zoomHead { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 13px; }
 #boardFrame {
+  --lens-slide: 160ms cubic-bezier(.2,.7,.25,1);
   position: relative;
   width: min(100cqw, 100cqh, 520px);
+  container-type: inline-size;
 }
 .board, .zoomBoard {
   display: grid;
@@ -192,8 +194,11 @@ h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 800; line-height: 1.05; }
 }
 #magnifier {
   position: absolute;
-  top: calc(2px + (100% - 3px) / 15 * var(--lens-row, 5));
-  left: calc(2px + (100% - 3px) / 15 * var(--lens-column, 5));
+  top: 2px;
+  left: 2px;
+  translate:
+    calc((100cqw - 3px) / 15 * var(--lens-column, 5))
+    calc((100cqw - 3px) / 15 * var(--lens-row, 5));
   width: calc((100% - 3px) / 3 - 1px);
   aspect-ratio: 1;
   padding: 0;
@@ -204,7 +209,7 @@ h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 800; line-height: 1.05; }
   box-shadow: 0 0 0 1px #26342e57, 0 2px 5px #24362c38, 0 5px 12px #18241e18;
   cursor: grab;
   touch-action: none;
-  transition: top 160ms ease-out, left 160ms ease-out;
+  transition: translate var(--lens-slide);
 }
 .lensOptics {
   position: absolute;
@@ -227,6 +232,7 @@ h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 800; line-height: 1.05; }
     calc((-4px - var(--lens-column, 5) * (100% - 3px) / 15) * var(--glass-scale) - (100% - 18px) / 6 * var(--refraction)),
     calc((-4px - var(--lens-row, 5) * (100% - 3px) / 15) * var(--glass-scale) - (100% - 18px) / 6 * var(--refraction))
   ) scale(var(--glass-scale));
+  transition: transform var(--lens-slide);
 }
 #magnifier::after {
   content: "";
@@ -239,7 +245,7 @@ h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 800; line-height: 1.05; }
     radial-gradient(ellipse at 80% 128%, #e3f5f356, transparent 53%);
   box-shadow: inset 0 1px 1px #ffffffd0, inset 1px 0 2px #f5fff656, inset -1px -1px 3px #38595045;
 }
-#magnifier.is-moving, .zoomBoard.is-moving { transition: none; }
+#magnifier.is-moving, #magnifier.is-moving #lensImage, .zoomBoard.is-moving { transition: none; }
 #magnifier.is-moving, .zoomBoard.is-moving .zoomCell { cursor: grabbing; }
 .zoomLens::after {
   inset: clamp(4px, 2cqw, 9px);
@@ -376,7 +382,7 @@ dialog p { margin: 6px 0; overflow-wrap: anywhere; }
 @keyframes confetti-fall { to { transform: translateY(260px) rotate(460deg); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { #confetti { display: none; } }
 @media (prefers-reduced-motion: reduce) {
-  #magnifier, .zoomBoard { transition: none; }
+  #magnifier, #lensImage, .zoomBoard { transition: none; }
 }
 
 @media (orientation: landscape) and (max-height: 580px) {
