@@ -450,7 +450,7 @@ function createGame(input) {
     renderZoom();
     renderRack();
     for (const button of document.querySelectorAll(".controls button:not(#shareButton)"))
-      button.disabled = !canAct();
+      button.disabled = !canAct() || (button.dataset.action === "shuffleRack" && players[current].rack.length < 2);
   }
   function renderScores() {
     const high = Math.max(...players.map(p => p.score));
@@ -715,7 +715,14 @@ function createGame(input) {
       applyTileTexture(b, t);
       b.setAttribute("aria-label", t.blank ? "Blank tile" : t.letter + ", " + t.value + " points");
       b.setAttribute("aria-pressed", String(selected === i || Boolean(exchangeMode && t.exchange)));
+      b.setAttribute("aria-keyshortcuts", "Shift+ArrowLeft Shift+ArrowRight");
       b.onpointerdown = event => startTileDrag(event, i);
+      b.onkeydown = event => {
+        if (!event.shiftKey || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+        event.preventDefault();
+        const next = i + (event.key === "ArrowLeft" ? -1 : 1);
+        if (moveRackTile(i, next)) rack.children[next].focus();
+      };
       b.onclick = event => {
         if (event?.detail && b.dataset.dragged) return;
         tapRack(i);
@@ -726,7 +733,7 @@ function createGame(input) {
   function startTileDrag(event, index) {
     const tile = event.currentTarget;
     delete tile.dataset.dragged;
-    if (event.button !== 0 || !event.isPrimary || !canAct() || exchangeMode ||
+    if (event.button !== 0 || !event.isPrimary || !canAct() ||
         $("blankPicker").open || cancelTileDrag || cancelBoardDrag) return;
 
     const { pointerId, clientX: startX, clientY: startY } = event;
@@ -734,13 +741,32 @@ function createGame(input) {
     const options = { signal: listeners.signal };
     let ghost;
     let target;
+    let slots = [];
     tile.setPointerCapture(pointerId);
+
+    function rackIndexAt(x, y) {
+      const bounds = rack.getBoundingClientRect();
+      if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return -1;
+      const next = slots.findIndex((slot, i) => i + 1 < slots.length && x < (slot.center + slots[i + 1].center) / 2);
+      return next === -1 ? slots.length - 1 : next;
+    }
+
+    function previewRack(destination) {
+      tile.classList.toggle("rackGap", destination !== -1);
+      slots.forEach(({ button, center }, i) => {
+        let adjacent;
+        if (index < i && i <= destination) adjacent = slots[i - 1];
+        if (destination !== -1 && destination <= i && i < index) adjacent = slots[i + 1];
+        button.style.translate = adjacent ? (adjacent.center - center) + "px" : "";
+      });
+    }
 
     function stop() {
       listeners.abort();
       ghost?.remove();
       target?.classList.remove("dropTarget");
       tile.classList.remove("dragSource");
+      previewRack(-1);
       cancelTileDrag = undefined;
       if (tile.hasPointerCapture(pointerId)) tile.releasePointerCapture(pointerId);
     }
@@ -752,6 +778,10 @@ function createGame(input) {
       if (!ghost) {
         if (Math.hypot(x - startX, y - startY) < 7) return;
         tile.dataset.dragged = "true";
+        slots = [...rack.children].map(button => {
+          const bounds = button.getBoundingClientRect();
+          return { button, center: bounds.left + bounds.width / 2 };
+        });
         const { width, height } = tile.getBoundingClientRect();
         ghost = tile.cloneNode(true);
         ghost.className = "rackTile dragTile";
@@ -762,18 +792,23 @@ function createGame(input) {
         document.body.append(ghost);
         tile.classList.add("dragSource");
       }
+      const destination = rackIndexAt(x, y);
+      previewRack(destination);
       ghost.style.left = x + "px";
-      ghost.style.top = (y - (event.pointerType === "touch" ? 24 : 0)) + "px";
+      ghost.style.top = (y - (event.pointerType === "touch" && destination === -1 ? 24 : 0)) + "px";
       target?.classList.remove("dropTarget");
-      target = boardSquareAt(x, y);
+      target = destination === -1 && !exchangeMode ? boardSquareAt(x, y) : null;
       target?.classList.add("dropTarget");
     }, options);
 
     tile.addEventListener("pointerup", async up => {
       if (up.pointerId !== pointerId) return;
-      const square = ghost && boardSquareAt(up.clientX, up.clientY);
+      const destination = ghost ? rackIndexAt(up.clientX, up.clientY) : -1;
+      const square = ghost && destination === -1 && !exchangeMode && boardSquareAt(up.clientX, up.clientY);
       stop();
-      if (square) {
+      if (destination !== -1) {
+        moveRackTile(index, destination);
+      } else if (square) {
         const row = Number(square.dataset.row);
         const column = Number(square.dataset.column);
         await placeTile(row, column, index);
@@ -782,6 +817,37 @@ function createGame(input) {
     tile.addEventListener("pointercancel", stop, options);
     tile.addEventListener("lostpointercapture", stop, options);
   }
+
+  function updateRackOrder(change) {
+    const tiles = players[current].rack;
+    const selectedTile = tiles[selected];
+    change(tiles);
+    if (selectedTile) selected = tiles.indexOf(selectedTile);
+    renderRack();
+    saveGame();
+  }
+
+  function moveRackTile(from, to) {
+    const count = players[current].rack.length;
+    if (!canAct() || from === to || to < 0 || to >= count) return false;
+    updateRackOrder(tiles => {
+      const [tile] = tiles.splice(from, 1);
+      tiles.splice(to, 0, tile);
+    });
+    return true;
+  }
+
+  function shuffleRack() {
+    const tiles = players[current].rack;
+    if (!canAct() || tiles.length < 2) return;
+    const previous = [...tiles];
+    updateRackOrder(order => {
+      shuffle(order);
+      if (order.every((tile, i) => tile === previous[i])) order.push(order.shift());
+    });
+    setStatus("Rack shuffled.", "");
+  }
+
   function tapRack(i) {
     if (!canAct())
       return;
@@ -1300,7 +1366,7 @@ function createGame(input) {
       zoomAnimation?.cancel();
       disposed = true;
     }, closeZoom,
-    playTurn, recallTiles, toggleExchange, passTurn, showTurnShare
+    playTurn, recallTiles, shuffleRack, toggleExchange, passTurn, showTurnShare
   };
 }
 initialize();

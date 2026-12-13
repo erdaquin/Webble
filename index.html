@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Webble</title>
   <link rel="icon" type="image/png" sizes="256x256" href="./resources/favicon.png">
-  <link rel="stylesheet" href="./style.css?v=7">
-  <script src="./app.js?v=5" defer></script>
+  <link rel="stylesheet" href="./style.css?v=8">
+  <script src="./app.js?v=6" defer></script>
 </head>
 <body>
   <main id="app">
@@ -87,10 +87,11 @@
         </section>
       </div>
       <footer class="playControls">
-        <div id="rack" aria-label="Tile rack"></div>
+        <div id="rack" role="group" aria-label="Tile rack. Drag tiles to reorder, or use Shift and the left or right arrow."></div>
         <div class="controls">
           <button class="control" data-action="playTurn">Play Word</button>
           <button class="control secondary" data-action="recallTiles">Recall</button>
+          <button class="control secondary" data-action="shuffleRack">Shuffle</button>
           <button class="control secondary" data-action="toggleExchange">Exchange</button>
           <button class="control danger" data-action="passTurn">Pass</button>
           <button id="shareButton" class="control secondary" data-action="showTurnShare" hidden>Share Turn</button>
