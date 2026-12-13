@@ -6,6 +6,14 @@ const BONUS_NAMES = { DL: "Double Letter", TL: "Triple Letter", DW: "Double Word
 const MODES = ["computer", "friends", "correspondence"];
 const DIFFICULTIES = ["easy", "medium", "hard"];
 const WINNING_SCORES = [100, 200, 250, 300, 350];
+const HASTE_STEPS = [
+  { label: "Instant", delay: 0, description: "No delay" },
+  { label: "Hasty", delay: 500, description: "0.5 seconds per step" },
+  { label: "Standard", delay: 1000, description: "1 second per step" },
+  { label: "Relaxed", delay: 1500, description: "1.5 seconds per step" }
+];
+const HASTE_KEY = "webble.haste";
+const DEFAULT_HASTE = 1;
 const SIZE = 15;
 const RACK = 7;
 const VALUES = {
@@ -15,6 +23,31 @@ const VALUES = {
 };
 let dictionaries;
 let activeGame;
+let hasteIndex = loadHaste();
+
+function loadHaste() {
+  try {
+    const saved = localStorage.getItem(HASTE_KEY);
+    if (saved != null && /^[0-3]$/.test(saved)) return Number(saved);
+  } catch {
+    // The setting still works for this session when browser storage is unavailable.
+  }
+  return DEFAULT_HASTE;
+}
+
+function refreshHasteControl() {
+  const control = $("haste");
+  const { label, description } = HASTE_STEPS[hasteIndex];
+  control.value = String(hasteIndex);
+  control.dataset.selected = String(hasteIndex);
+  control.setAttribute("aria-valuetext", label + ", " + description.toLowerCase());
+  $("hasteValue").textContent = description;
+}
+
+function playbackDelay() {
+  return HASTE_STEPS[hasteIndex].delay;
+}
+
 function storageKey(mode) {
   return "webble.save." + mode;
 }
@@ -94,6 +127,18 @@ $("playerCount").addEventListener("change", updateSetup);
 $("theme").addEventListener("change", () => {
   document.documentElement.dataset.theme = $("theme").value;
 });
+$("haste").addEventListener("input", () => {
+  const index = Number($("haste").value);
+  if (!Number.isInteger(index) || !HASTE_STEPS[index]) return;
+  hasteIndex = index;
+  refreshHasteControl();
+  try {
+    localStorage.setItem(HASTE_KEY, String(index));
+  } catch {
+    // The current session still uses the chosen pace.
+  }
+});
+refreshHasteControl();
 $("menu").addEventListener("click", openMenu);
 $("deleteSave").addEventListener("click", () => {
   if (!window.confirm("Delete the saved game for this mode?")) return;
@@ -360,7 +405,7 @@ function createGame(input) {
   else if (ended)
     showResults();
   if (isComputerTurn())
-    setTimeout(computerTurn, 500);
+    setTimeout(computerTurn, playbackDelay());
   function gameState() {
     return {
       gameId, turnNumber, awaitingTurn, gameMode, difficulty, winningScore, theme,
@@ -1050,10 +1095,9 @@ function createGame(input) {
   }
 
   async function playScore(actor, before, plan, revealedInOrder = []) {
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return !disposed;
-    const stepCount = plan.words.reduce((total, word) => total + word.tiles.length + (word.multiplier > 1 ? 1 : 0), 0);
-    const countDelay = Math.min(240, Math.floor(3200 / Math.max(1, stepCount)));
-    const pause = duration => new Promise(resolve => setTimeout(resolve, duration));
+    const delay = playbackDelay();
+    if (!delay || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return !disposed;
+    const pause = () => new Promise(resolve => setTimeout(resolve, delay));
     const name = players[actor].name;
     playback = {
       actor, visibleScore: before,
@@ -1071,7 +1115,7 @@ function createGame(input) {
       renderZoom();
       markSquares([placement], "moveReveal");
       setStatus(name + " placed " + placement.tile.letter + ".", "counting");
-      await pause(190);
+      await pause();
       if (disposed) return false;
     }
 
@@ -1087,7 +1131,7 @@ function createGame(input) {
         playback.visibleScore = before + running;
         renderScores();
         setStatus(word.word + " · " + tile.letter + " +" + tile.points + " · " + running + " pts", "counting");
-        await pause(countDelay);
+        await pause();
         if (disposed) return false;
       }
       if (word.multiplier > 1) {
@@ -1100,7 +1144,7 @@ function createGame(input) {
         playback.visibleScore = before + running;
         renderScores();
         setStatus(word.word + " · ×" + word.multiplier + " word bonus · " + running + " pts", "counting");
-        await pause(350);
+        await pause();
         if (disposed) return false;
       }
     }
@@ -1109,7 +1153,7 @@ function createGame(input) {
       playback.visibleScore = before + plan.total;
       renderScores();
       setStatus("Seven-tile bonus +" + plan.bingo + " · " + plan.total + " pts", "counting");
-      await pause(350);
+      await pause();
       if (disposed) return false;
     }
     hideScoreBubble();
@@ -1324,7 +1368,7 @@ function createGame(input) {
     selected = null;
     players[current].rack.forEach(t => delete t.exchange);
     if (isComputerTurn())
-      setTimeout(computerTurn, 650);
+      setTimeout(computerTurn, playbackDelay());
   }
   function isComputerTurn() {
     return gameMode === "computer" && players[current]?.computer && !ended;
@@ -1366,7 +1410,7 @@ function createGame(input) {
         aiThinking = false;
         if (!disposed) renderAll();
       }
-    }, 30);
+    }, playbackDelay() ? 30 : 0);
   }
   function findComputerMoves(rackTiles, considerPremiumSpaces) {
     const counts = {};

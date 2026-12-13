@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Webble</title>
   <link rel="icon" type="image/png" sizes="256x256" href="./resources/favicon.png">
-  <link rel="stylesheet" href="./style.css?v=10">
-  <script src="./app.js?v=8" defer></script>
+  <link rel="stylesheet" href="./style.css?v=11">
+  <script src="./app.js?v=9" defer></script>
 </head>
 <body>
   <main id="app">
@@ -50,6 +50,14 @@
           </select>
         </label>
         <div id="playerNames"></div>
+        <div class="hasteControl">
+          <div class="hasteHeading">
+            <label for="haste">Haste</label>
+            <output id="hasteValue" for="haste" aria-hidden="true">0.5 seconds per step</output>
+          </div>
+          <input type="range" id="haste" min="0" max="3" step="1" value="1" aria-valuetext="Hasty, 0.5 seconds per step">
+          <div class="hasteLabels" aria-hidden="true"><span>Instant</span><span>Hasty</span><span>Standard</span><span>Relaxed</span></div>
+        </div>
         <div class="setupActions">
           <button id="start" class="control" disabled>Start game</button>
           <button id="resume" class="control secondary" type="button" hidden>Resume game</button>

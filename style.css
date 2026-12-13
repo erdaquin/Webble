@@ -95,10 +95,10 @@ h1, h2, p { margin: 0; }
   border-radius: 12px;
   background: var(--panel);
 }
-#setupForm h1, #playerNames, .setupActions, #setupStatus, #storageNotice { grid-column: 1 / -1; }
+#setupForm h1, #playerNames, .setupActions, #setupStatus, #storageNotice, .hasteControl { grid-column: 1 / -1; }
 #playerNames, .setupActions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 #setupForm label { display: grid; gap: 3px; }
-#setupForm :is(select, input) {
+#setupForm :is(select, input:not([type="range"])) {
   min-width: 0;
   width: 100%;
   min-height: 36px;
@@ -109,6 +109,13 @@ h1, h2, p { margin: 0; }
   color: var(--text);
   font-size: 17px;
 }
+.hasteHeading, .hasteLabels { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+.hasteHeading output, .hasteLabels { color: var(--muted); font-size: 13px; }
+#haste { display: block; width: 100%; height: 25px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+#haste[data-selected="0"] + .hasteLabels span:nth-child(1),
+#haste[data-selected="1"] + .hasteLabels span:nth-child(2),
+#haste[data-selected="2"] + .hasteLabels span:nth-child(3),
+#haste[data-selected="3"] + .hasteLabels span:nth-child(4) { color: var(--text); font-weight: 800; }
 #setupStatus:empty { display: none; }
 #setupStatus, #status, #location, #gameSubtitle { color: var(--muted); }
 
