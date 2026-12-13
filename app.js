@@ -1,6 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const DICTIONARY_PATH = "./resources/TileWordsDictionary.json";
+const OVERVIEW_HINT = "Drag the lens to position it. Tap to zoom.";
 const MODES = ["computer", "friends", "correspondence"];
 const DIFFICULTIES = ["easy", "medium", "hard"];
 const WINNING_SCORES = [100, 200, 250, 300, 350];
@@ -329,7 +330,7 @@ function createGame(input) {
     correspondence ? "Correspondence" : "Local friends") + " · First to " + winningScore;
   $("shareButton").hidden = !correspondence || !awaitingTurn;
   setStatus(awaitingTurn ? "Waiting for " + players[current].name + " to send a turn." :
-    "Drag the lens to position it. Tap to zoom.", "");
+    OVERVIEW_HINT, "");
   renderAll();
   saveGame();
   if (ended)
@@ -422,6 +423,7 @@ function createGame(input) {
   function setStatus(message, kind) {
     $("status").textContent = message;
     $("status").className = kind;
+    $("status").hidden = !message;
   }
   function shuffle(a) {
     for (let i = a.length - 1; i > 0; i--) {
@@ -491,6 +493,7 @@ function createGame(input) {
     viewC = clamp(column - 2, 0, SIZE - 5);
     $("overviewPanel").hidden = true;
     $("zoomPanel").hidden = false;
+    if ($("status").textContent === OVERVIEW_HINT) setStatus("", "");
     renderZoom();
     const target = zoomLens.getBoundingClientRect();
     if (matches && target.width) {
@@ -510,6 +513,7 @@ function createGame(input) {
     cancelBoardDrag?.();
     $("zoomPanel").hidden = true;
     $("overviewPanel").hidden = false;
+    if (!$("status").textContent) setStatus(OVERVIEW_HINT, "");
     renderOverview();
     animateZoom(magnifier, [{ transform: "scale(1.25)", opacity: .55 }, { transform: "none", opacity: 1 }]);
     magnifier.focus({ preventScroll: true });
