@@ -189,7 +189,8 @@ function makeTurnLink(state) {
     board: state.board.flat().map(tile => tile ? encodeTile(tile) : ".").join(""),
     bag: state.bag.map(encodeTile).join(""),
     players: state.players.map(player => [player.name, player.score, player.rack.map(encodeTile).join("")]),
-    textures: gameTiles(state.board, state.bag, state.players).map(tile => tile.texture).join("")
+    textures: gameTiles(state.board, state.bag, state.players).map(tile => tile.texture).join(""),
+    lastPlay: state.lastPlay ?? undefined
   };
   const bytes = new TextEncoder().encode(JSON.stringify(packet));
   const link = new URL(location.href);
@@ -218,6 +219,13 @@ function readTurnLink(encoded) {
   const board = Array.from({ length: SIZE }, (_, row) => [...packet.board.slice(row * SIZE, (row + 1) * SIZE)].map(code => code === "." ? null : decodeTile(code)));
   const bag = [...packet.bag].map(decodeTile);
   const players = packet.players.map(([name, score, rack]) => ({ name, score, rack: [...rack].map(decodeTile) }));
+  const play = packet.lastPlay;
+  const lastPlay = play && Number.isInteger(play.actor) && players[play.actor] &&
+    Number.isSafeInteger(play.before) && Array.isArray(play.squares) && play.squares.length > 0 &&
+    play.squares.length <= RACK && new Set(play.squares).size === play.squares.length &&
+    play.squares.every(index => Number.isInteger(index) && index >= 0 && index < SIZE * SIZE &&
+      board[Math.floor(index / SIZE)][index % SIZE])
+    ? { actor: play.actor, before: play.before, squares: play.squares } : null;
   if (packet.textures !== undefined) {
     const tiles = gameTiles(board, bag, players);
     if (typeof packet.textures !== "string" || !/^[0-8]*$/.test(packet.textures) ||
@@ -227,7 +235,7 @@ function readTurnLink(encoded) {
   return {
     gameMode: "correspondence", gameId: packet.id, turnNumber: packet.turn, theme: $("theme").value,
     winningScore: packet.score, current: packet.current, scoreless: packet.passes, ended: packet.ended,
-    firstMove: !board.some(row => row.some(Boolean)), board, bag, players
+    firstMove: !board.some(row => row.some(Boolean)), board, bag, players, lastPlay
   };
 }
 async function initialize() {
@@ -269,7 +277,7 @@ async function initialize() {
       return;
     }
     else {
-      launchGame({ ...imported, savedState: imported });
+      launchGame({ ...imported, savedState: imported, replayIncoming: Boolean(imported.lastPlay) });
     }
     history.replaceState(null, "", location.pathname + location.search);
   }
@@ -323,7 +331,10 @@ function createGame(input) {
   const zoomTouches = new Map();
   let pinchStart = 0;
   let suppressZoomTap = false;
-  const canAct = () => !ended && !awaitingTurn && !aiThinking && !isComputerTurn();
+  let playback = null;
+  let lastPlay = restored?.lastPlay ?? null;
+  let squareMarks = new Map();
+  const canAct = () => !ended && !awaitingTurn && !aiThinking && !playback && !isComputerTurn();
   if (!restored)
     players.forEach(draw);
   for (const tile of gameTiles(board, bag, players)) {
@@ -338,7 +349,9 @@ function createGame(input) {
     OVERVIEW_HINT, "");
   renderAll();
   saveGame();
-  if (ended)
+  if (input.replayIncoming)
+    replayIncomingMove();
+  else if (ended)
     showResults();
   if (isComputerTurn())
     setTimeout(computerTurn, 500);
@@ -346,7 +359,7 @@ function createGame(input) {
     return {
       gameId, turnNumber, awaitingTurn, gameMode, difficulty, winningScore, theme,
       board, bag, players, current, selected, pending, viewR, viewC,
-      firstMove, scoreless, exchangeMode, ended
+      firstMove, scoreless, exchangeMode, ended, lastPlay
     };
   }
   function saveGame() {
@@ -362,9 +375,11 @@ function createGame(input) {
     $("copyResult").textContent = "";
     $("turnShare").showModal();
   }
-  function completeTurn(actor) {
-    if (correspondence)
+  function completeTurn(actor, played = null) {
+    if (correspondence) {
+      lastPlay = played;
       turnNumber++;
+    }
     if (checkScoreWin(players[actor]))
       return;
     advanceTurn();
@@ -449,12 +464,16 @@ function createGame(input) {
     renderOverview();
     renderZoom();
     renderRack();
+    renderControls();
+  }
+  function renderControls() {
     for (const button of document.querySelectorAll(".controls button:not(#shareButton)"))
       button.disabled = !canAct() || (button.dataset.action === "shuffleRack" && players[current].rack.length < 2);
   }
   function renderScores() {
-    const high = Math.max(...players.map(p => p.score));
-    scores.innerHTML = players.map((p, i) => `<div class="score ${i === current ? 'active' : ''}"><b>${p.score === high ? '👑 ' : ''}${esc(p.name)}</b><span>${p.score}</span></div>`).join("");
+    const totals = players.map((player, i) => playback?.actor === i ? playback.visibleScore : player.score);
+    const high = Math.max(...totals);
+    scores.innerHTML = players.map((p, i) => `<div class="score ${i === (playback?.actor ?? current) ? 'active' : ''}"><b>${totals[i] === high ? '👑 ' : ''}${esc(p.name)}</b><span>${totals[i]}</span></div>`).join("");
   }
   function renderOverview() {
     overview.innerHTML = "";
@@ -462,10 +481,10 @@ function createGame(input) {
     positionMagnifier(viewR, viewC);
     for (let r = 0; r < SIZE; r++)
       for (let c = 0; c < SIZE; c++) {
-        const tile = board[r][c], bonus = bonuses[r][c];
+        const tile = displayTile(r, c), bonus = bonuses[r][c];
         const cell = document.createElement("button");
         cell.className = "miniCell" + (bonus ? " " + bonus.toLowerCase() : "") +
-          (tile ? " occupied" : "") + (r === 7 && c === 7 && !tile ? " center" : "");
+          (tile ? " occupied" : "") + squareMarkClass(r, c);
         renderMiniFace(cell, tile, bonus);
         const glassCell = document.createElement("span");
         glassCell.className = cell.className;
@@ -578,9 +597,9 @@ function createGame(input) {
     zoom.innerHTML = "";
     for (let r = 0; r < SIZE; r++)
       for (let c = 0; c < SIZE; c++) {
-        const tile = board[r][c], bonus = bonuses[r][c];
+        const tile = displayTile(r, c), bonus = bonuses[r][c];
         const cell = document.createElement("button");
-        cell.className = "zoomCell " + bonus.toLowerCase() + (pending.some(x => x.r === r && x.c === c) ? " pending" : "");
+        cell.className = "zoomCell " + bonus.toLowerCase() + (pending.some(x => x.r === r && x.c === c) ? " pending" : "") + squareMarkClass(r, c);
         if (tile) {
           const face = document.createElement("span");
           face.className = "tile";
@@ -884,6 +903,7 @@ function createGame(input) {
       return;
     const pi = pending.findIndex(x => x.r === r && x.c === c);
     if (pi >= 0) {
+      markSquares([], "");
       const placed = pending[pi];
       board[r][c] = null;
       if (placed.tile.blank)
@@ -916,6 +936,7 @@ function createGame(input) {
       tile.letter = l;
       tile.value = 0;
     }
+    markSquares([], "");
     p.rack.splice(rackIndex, 1);
     board[r][c] = tile;
     pending.push({ r, c, tile });
@@ -931,6 +952,7 @@ function createGame(input) {
   function recallTiles() {
     if (!canAct())
       return;
+    markSquares([], "");
     for (const q of pending) {
       board[q.r][q.c] = null;
       if (q.tile.blank)
@@ -943,26 +965,153 @@ function createGame(input) {
     setStatus("Tiles returned to the rack.", "");
     saveGame();
   }
-  function playTurn() {
-    if (!canAct())
-      return;
+  function squareIndex({ r, c }) {
+    return r * SIZE + c;
+  }
+
+  function squareMarkClass(r, c) {
+    const mark = squareMarks.get(r * SIZE + c);
+    return mark ? " " + mark : "";
+  }
+
+  function markSquares(squares, mark) {
+    const layers = [overview, lensImage, zoom];
+    for (const [index, oldMark] of squareMarks) {
+      for (const layer of layers) layer.children[index]?.classList.remove(oldMark);
+    }
+    squareMarks = new Map(squares.map(square => [squareIndex(square), mark]));
+    for (const [index, newMark] of squareMarks) {
+      for (const layer of layers) layer.children[index]?.classList.add(newMark);
+    }
+  }
+
+  function displayTile(r, c) {
+    const index = r * SIZE + c;
+    if (playback?.hiddenTiles.has(index)) return null;
+    return playback?.shownTiles.get(index) ?? board[r][c];
+  }
+
+  function followSquare({ r, c }) {
+    if ($("zoomPanel").hidden) return;
+    const row = clamp(viewR, Math.max(0, r - 4), Math.min(r, SIZE - 5));
+    const column = clamp(viewC, Math.max(0, c - 4), Math.min(c, SIZE - 5));
+    if (row === viewR && column === viewC) return;
+    viewR = row;
+    viewC = column;
+    updateZoomWindow();
+  }
+
+  async function playScore(actor, before, plan, revealedInOrder = []) {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return !disposed;
+    const stepCount = plan.words.reduce((total, word) => total + word.tiles.length + (word.multiplier > 1 ? 1 : 0), 0);
+    const countDelay = Math.min(210, Math.floor(3000 / Math.max(1, stepCount)));
+    const pause = duration => new Promise(resolve => setTimeout(resolve, duration));
+    const name = players[actor].name;
+    playback = {
+      actor, visibleScore: before,
+      hiddenTiles: new Set(revealedInOrder.map(squareIndex)), shownTiles: new Map()
+    };
+    markSquares([], "");
+    renderAll();
+
+    for (const placement of revealedInOrder) {
+      const index = squareIndex(placement);
+      followSquare(placement);
+      playback.hiddenTiles.delete(index);
+      playback.shownTiles.set(index, placement.tile);
+      renderOverview();
+      renderZoom();
+      markSquares([placement], "moveReveal");
+      setStatus(name + " placed " + placement.tile.letter + ".", "counting");
+      await pause(190);
+      if (disposed) return false;
+    }
+
+    let running = 0;
+    for (const word of plan.words) {
+      for (const tile of word.tiles) {
+        followSquare(tile);
+        markSquares([tile], "wordCount");
+        running += tile.points;
+        playback.visibleScore = before + running;
+        renderScores();
+        setStatus(word.word + " · " + tile.letter + " +" + tile.points + " · " + running + " pts", "counting");
+        await pause(countDelay);
+        if (disposed) return false;
+      }
+      if (word.multiplier > 1) {
+        running += word.total - word.subtotal;
+        playback.visibleScore = before + running;
+        renderScores();
+        setStatus(word.word + " · ×" + word.multiplier + " word bonus · " + running + " pts", "counting");
+        await pause(350);
+        if (disposed) return false;
+      }
+    }
+    if (plan.bingo) {
+      playback.visibleScore = before + plan.total;
+      renderScores();
+      setStatus("Seven-tile bonus +" + plan.bingo + " · " + plan.total + " pts", "counting");
+      await pause(350);
+      if (disposed) return false;
+    }
+    markSquares([], "");
+    playback = null;
+    return true;
+  }
+
+  async function replayIncomingMove() {
+    const { actor, before, squares } = lastPlay;
+    const placements = squares.map(index => {
+      const r = Math.floor(index / SIZE), c = index % SIZE;
+      return { r, c, tile: board[r][c] };
+    });
+    const plan = scorePlan(placements, findWords(placements));
+    if (!await playScore(actor, before, plan, placements)) return;
+    setScoredStatus(actor, plan);
+    renderAll();
+    if (ended) showResults();
+  }
+
+  function setScoredStatus(actor, plan) {
+    setStatus(players[actor].name + " played " + plan.words.map(word => word.word).join(", ") +
+      " for " + plan.total + " " + (plan.total === 1 ? "point." : "points."), "ok");
+  }
+
+  function awardPlay(actor, plan, placements) {
+    const player = players[actor];
+    const played = { actor, before: player.score, squares: placements.map(squareIndex) };
+    player.score += plan.total;
+    pending = [];
+    firstMove = false;
+    scoreless = plan.total === 0 ? scoreless + 1 : 0;
+    draw(player);
+    setScoredStatus(actor, plan);
+    completeTurn(actor, played);
+  }
+
+  async function playTurn() {
+    if (!canAct()) return;
+    markSquares([], "");
     if (!pending.length) {
       setStatus("Place at least one tile.", "error");
       return;
     }
     const check = validateMove();
     if (!check.ok) {
+      if (check.invalid?.length) {
+        const squares = check.invalid.flatMap(word => word.cells);
+        followSquare(squares[0]);
+        markSquares(squares, "wordInvalid");
+      }
       setStatus(check.message, "error");
       return;
     }
     const actor = current;
-    players[actor].score += check.score;
-    pending = [];
-    firstMove = false;
-    scoreless = check.score === 0 ? scoreless + 1 : 0;
-    draw(players[actor]);
-    setStatus(check.words.join(", ") + " scored " + check.score + " points.", "ok");
-    completeTurn(actor);
+    const placements = pending;
+    const plan = scorePlan(placements, check.words);
+    if (!await playScore(actor, players[actor].score, plan)) return;
+    awardPlay(actor, plan, placements);
   }
   function validateMove() {
     const rows = [...new Set(pending.map(x => x.r))], cols = [...new Set(pending.map(x => x.c))];
@@ -988,52 +1137,67 @@ function createGame(input) {
       if (!connected)
         return { ok: false, message: "The new word must connect to an existing tile." };
     }
-    const found = [], seen = new Set();
-    for (const q of pending) {
-      for (const dir of [[0, 1], [1, 0]]) {
-        const w = readWord(q.r, q.c, ...dir);
-        const key = w.cells.map(x => x.r + ":" + x.c).join("|");
-        if (w.word.length > 1 && !seen.has(key)) {
-          seen.add(key);
-          found.push(w);
-        }
+    const words = findWords(pending);
+    if (!words.length)
+      return { ok: false, message: "The move must make a word with at least two letters." };
+    const invalid = words.filter(word => !dictionary.has(word.word));
+    if (invalid.length)
+      return { ok: false, invalid, message: "Not in dictionary: " + invalid.map(word => word.word).join(", ") };
+    return { ok: true, words };
+  }
+
+  function tileOnBoard(r, c) {
+    return board[r][c];
+  }
+
+  function findWords(placements, tileAt = tileOnBoard) {
+    const vertical = placements.length > 1 && placements[0].c === placements[1].c;
+    const directions = vertical ? [[1, 0], [0, 1]] : [[0, 1], [1, 0]];
+    const words = new Map();
+    for (const { r, c } of placements) {
+      for (const [dr, dc] of directions) {
+        const word = readWord(r, c, dr, dc, tileAt);
+        if (word.cells.length > 1) words.set(word.cells.map(squareIndex).join(","), word);
       }
     }
-    if (!found.length)
-      return { ok: false, message: "The move must make a word with at least two letters." };
-    const invalid = found.filter(w => !dictionary.has(w.word));
-    if (invalid.length)
-      return { ok: false, message: "Not in dictionary: " + invalid.map(x => x.word).join(", ") };
-    let score = found.reduce((s, w) => s + scoreWord(w), 0);
-    if (pending.length === 7)
-      score += 50;
-    return { ok: true, score, words: found.map(x => x.word) };
+    return [...words.values()];
   }
-  function readWord(r, c, dr, dc) {
-    while (r - dr >= 0 && r - dr < SIZE && c - dc >= 0 && c - dc < SIZE && board[r - dr][c - dc]) {
+
+  function scorePlan(placements, words, tileAt = tileOnBoard) {
+    const fresh = new Set(placements.map(squareIndex));
+    const detailed = words.map(({ word, cells }) => {
+      let multiplier = 1;
+      const tiles = cells.map(square => {
+        const { r, c } = square;
+        const tile = tileAt(r, c);
+        const bonus = fresh.has(squareIndex(square)) ? bonuses[r][c] : "";
+        const points = tile.value * (bonus === "DL" ? 2 : bonus === "TL" ? 3 : 1);
+        if (bonus === "DW" || bonus === "ST") multiplier *= 2;
+        if (bonus === "TW") multiplier *= 3;
+        return { ...square, letter: tile.letter, points };
+      });
+      const subtotal = tiles.reduce((sum, tile) => sum + tile.points, 0);
+      return { word, tiles, subtotal, multiplier, total: subtotal * multiplier };
+    });
+    const bingo = placements.length === RACK ? 50 : 0;
+    return { words: detailed, bingo, total: detailed.reduce((sum, word) => sum + word.total, bingo) };
+  }
+
+  function readWord(r, c, dr, dc, tileAt) {
+    while (r - dr >= 0 && r - dr < SIZE && c - dc >= 0 && c - dc < SIZE && tileAt(r - dr, c - dc)) {
       r -= dr;
       c -= dc;
     }
     const cells = [], letters = [];
-    while (r >= 0 && r < SIZE && c >= 0 && c < SIZE && board[r][c]) {
+    while (r >= 0 && r < SIZE && c >= 0 && c < SIZE) {
+      const tile = tileAt(r, c);
+      if (!tile) break;
       cells.push({ r, c });
-      letters.push(board[r][c].letter);
+      letters.push(tile.letter);
       r += dr;
       c += dc;
     }
     return { word: letters.join(""), cells };
-  }
-  function scoreWord(w) {
-    let sum = 0, mult = 1;
-    for (const x of w.cells) {
-      const fresh = pending.some(q => q.r === x.r && q.c === x.c), b = fresh ? bonuses[x.r][x.c] : "", v = board[x.r][x.c].value;
-      sum += v * (b === "DL" ? 2 : b === "TL" ? 3 : 1);
-      if (b === "DW" || b === "ST")
-        mult *= 2;
-      if (b === "TW")
-        mult *= 3;
-    }
-    return sum * mult;
   }
   function toggleExchange() {
     if (!canAct())
@@ -1115,14 +1279,14 @@ function createGame(input) {
     const considerPremiumSpaces = Math.random() < bonusChance;
     renderAll();
     setStatus(players[current].name + " is thinking…", "");
-    setTimeout(() => {
+    setTimeout(async () => {
       if (disposed)
         return;
       try {
         const moves = findComputerMoves(players[current].rack, considerPremiumSpaces);
         if (moves.length) {
           const move = chooseComputerMove(moves);
-          applyComputerMove(move);
+          await applyComputerMove(move);
         }
         else if (bag.length >= 7 && shouldComputerExchange(players[current].rack)) {
           computerExchange();
@@ -1133,11 +1297,15 @@ function createGame(input) {
       }
       catch (e) {
         console.log("Computer turn error: " + e);
-        computerPass();
+        if (!disposed) {
+          playback = null;
+          markSquares([], "");
+          computerPass();
+        }
       }
       finally {
         aiThinking = false;
-        renderAll();
+        if (!disposed) renderAll();
       }
     }, 30);
   }
@@ -1226,42 +1394,25 @@ function createGame(input) {
     if (!placed.length || !connected || firstMove && !placed.some(q => q.r === 7 && q.c === 7))
       return null;
     const placedMap = new Map(placed.map(q => [q.r + ":" + q.c, q]));
-    let actualScore = scoreVirtualWord(sr, sc, dr, dc, placedMap, true), score = scoreVirtualWord(sr, sc, dr, dc, placedMap, considerPremiumSpaces), crossWords = [];
+    let score = scoreVirtualWord(sr, sc, dr, dc, placedMap, considerPremiumSpaces);
     for (const q of placed) {
       const cross = readVirtualWord(q.r, q.c, dc, dr, placedMap);
       if (cross.word.length > 1) {
         if (!dictionary.has(cross.word))
           return null;
-        actualScore += scoreVirtualCells(cross.cells, placedMap, true);
         score += scoreVirtualCells(cross.cells, placedMap, considerPremiumSpaces);
-        crossWords.push(cross.word);
       }
     }
     if (placed.length === 7) {
       score += 50;
-      actualScore += 50;
     }
-    return { word, score, actualScore, placed, crossWords };
+    return { score, placed };
   }
   function virtualTile(r, c, map) {
     return map.get(r + ":" + c) || board[r][c];
   }
   function readVirtualWord(r, c, dr, dc, map) {
-    while (r - dr >= 0 && r - dr < SIZE && c - dc >= 0 && c - dc < SIZE && virtualTile(r - dr, c - dc, map)) {
-      r -= dr;
-      c -= dc;
-    }
-    const cells = [], letters = [];
-    while (r >= 0 && r < SIZE && c >= 0 && c < SIZE) {
-      const t = virtualTile(r, c, map);
-      if (!t)
-        break;
-      cells.push({ r, c });
-      letters.push(t.letter);
-      r += dr;
-      c += dc;
-    }
-    return { word: letters.join(""), cells };
+    return readWord(r, c, dr, dc, (row, column) => virtualTile(row, column, map));
   }
   function scoreVirtualWord(sr, sc, dr, dc, map, considerPremiumSpaces = true) {
     return scoreVirtualCells(readVirtualWord(sr, sc, dr, dc, map).cells, map, considerPremiumSpaces);
@@ -1292,34 +1443,22 @@ function createGame(input) {
     const pool = (playable.length ? playable : moves.slice(Math.floor(moves.length / 2))).slice(0, 20);
     return pool[Math.floor(Math.random() * pool.length)];
   }
-  function applyComputerMove(move) {
-    const p = players[current];
-    for (const q of move.placed) {
-      let i = q.blank ? p.rack.findIndex(t => t.blank) : p.rack.findIndex(t => !t.blank && t.letter === q.letter);
-      if (i < 0)
-        i = p.rack.findIndex(t => t.blank);
-      const tile = p.rack.splice(i, 1)[0];
-      if (tile.blank) {
-        tile.letter = q.letter;
-        tile.value = 0;
-      }
-      board[q.r][q.c] = tile;
-      pending.push({ r: q.r, c: q.c, tile });
-    }
-    const awardedScore = move.actualScore ?? move.score;
-    p.score += awardedScore;
-    pending = [];
-    firstMove = false;
-    scoreless = awardedScore === 0 ? scoreless + 1 : 0;
-    draw(p);
-    setStatus(p.name + " played " + move.word + (move.crossWords.length ? " (also " + move.crossWords.join(", ") + ")" : "") + " for " + awardedScore + " points.", "ok");
-    if (checkScoreWin(p))
-      return;
-    advanceTurn();
-    if (!ended) {
-      renderAll();
-      saveGame();
-    }
+  async function applyComputerMove(move) {
+    const actor = current;
+    const player = players[actor];
+    const remaining = [...player.rack];
+    const placements = move.placed.map(({ r, c, letter, blank }) => {
+      const index = remaining.findIndex(tile => blank ? tile.blank : !tile.blank && tile.letter === letter);
+      const [tile] = remaining.splice(index, 1);
+      return { r, c, tile: tile.blank ? { ...tile, letter } : tile };
+    });
+    const placementMap = new Map(placements.map(({ r, c, tile }) => [r + ":" + c, tile]));
+    const tileAt = (r, c) => virtualTile(r, c, placementMap);
+    const plan = scorePlan(placements, findWords(placements, tileAt), tileAt);
+    if (!await playScore(actor, player.score, plan, placements)) return;
+    for (const { r, c, tile } of placements) board[r][c] = tile;
+    player.rack = remaining;
+    awardPlay(actor, plan, placements);
   }
   function shouldComputerExchange(rackTiles) {
     const vowels = rackTiles.filter(t => "AEIOU".includes(t.letter)).length;
