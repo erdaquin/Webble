@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const DICTIONARY_PATH = "./resources/TileWordsDictionary.json";
 const OVERVIEW_HINT = "Drag the lens to position it. Tap to zoom.";
+const BONUS_NAMES = { DL: "Double Letter", TL: "Triple Letter", DW: "Double Word", TW: "Triple Word", ST: "Center Star" };
 const MODES = ["computer", "friends", "correspondence"];
 const DIFFICULTIES = ["easy", "medium", "hard"];
 const WINNING_SCORES = [100, 200, 250, 300, 350];
@@ -292,6 +293,7 @@ function createGame(input) {
   const computerDictionary = dictionaries[difficulty];
   const overview = $("overview");
   const magnifier = $("magnifier");
+  const lensImage = $("lensImage");
   const zoom = $("zoom");
   const zoomLens = $("zoomLens");
   const zoomViewport = $("zoomViewport");
@@ -318,6 +320,9 @@ function createGame(input) {
   let cancelTileDrag;
   let cancelBoardDrag;
   let zoomAnimation;
+  const zoomTouches = new Map();
+  let pinchStart = 0;
+  let suppressZoomTap = false;
   const canAct = () => !ended && !awaitingTurn && !aiThinking && !isComputerTurn();
   if (!restored)
     players.forEach(draw);
@@ -423,7 +428,6 @@ function createGame(input) {
   function setStatus(message, kind) {
     $("status").textContent = message;
     $("status").className = kind;
-    $("status").hidden = !message;
   }
   function shuffle(a) {
     for (let i = a.length - 1; i > 0; i--) {
@@ -454,6 +458,7 @@ function createGame(input) {
   }
   function renderOverview() {
     overview.innerHTML = "";
+    lensImage.innerHTML = "";
     positionMagnifier(viewR, viewC);
     for (let r = 0; r < SIZE; r++)
       for (let c = 0; c < SIZE; c++) {
@@ -461,10 +466,11 @@ function createGame(input) {
         const cell = document.createElement("button");
         cell.className = "miniCell" + (bonus ? " " + bonus.toLowerCase() : "") +
           (tile ? " occupied" : "") + (r === 7 && c === 7 && !tile ? " center" : "");
-        if (tile) {
-          cell.textContent = tile.letter;
-          applyTileTexture(cell, tile);
-        }
+        renderMiniFace(cell, tile, bonus);
+        const glassCell = document.createElement("span");
+        glassCell.className = cell.className;
+        renderMiniFace(glassCell, tile, bonus);
+        lensImage.appendChild(glassCell);
         labelSquare(cell, r, c, tile);
         cell.onclick = () => {
           if (selected !== null && !exchangeMode && canAct()) return tapCell(r, c);
@@ -474,8 +480,24 @@ function createGame(input) {
       }
   }
 
+  function renderMiniFace(cell, tile, bonus) {
+    if (tile) {
+      cell.textContent = tile.letter;
+      applyTileTexture(cell, tile);
+    } else if (bonus) {
+      cell.appendChild(bonusLabel(bonus));
+    }
+  }
+
+  function bonusLabel(bonus) {
+    const label = document.createElement("span");
+    label.className = "bonus";
+    label.textContent = BONUS_NAMES[bonus].replace(" ", "\n");
+    return label;
+  }
+
   function labelSquare(cell, row, column, tile) {
-    const label = tile?.letter || bonuses[row][column];
+    const label = tile?.letter || BONUS_NAMES[bonuses[row][column]];
     cell.setAttribute("aria-label", `Row ${row + 1}, column ${column + 1}${label ? ", " + label : ""}`);
     cell.dataset.row = row;
     cell.dataset.column = column;
@@ -487,23 +509,24 @@ function createGame(input) {
   }
 
   function openZoom(row = viewR + 2, column = viewC + 2) {
-    const source = magnifier.getBoundingClientRect();
-    const matches = row === viewR + 2 && column === viewC + 2;
+    zoomAnimation?.cancel();
+    const boardRect = overview.getBoundingClientRect();
     viewR = clamp(row - 2, 0, SIZE - 5);
     viewC = clamp(column - 2, 0, SIZE - 5);
+    const pitch = (boardRect.width - 3) / SIZE;
+    const left = boardRect.left + 2 + pitch * viewC;
+    const top = boardRect.top + 2 + pitch * viewR;
+    const width = pitch * 5 - 1;
     $("overviewPanel").hidden = true;
     $("zoomPanel").hidden = false;
     if ($("status").textContent === OVERVIEW_HINT) setStatus("", "");
     renderZoom();
     const target = zoomLens.getBoundingClientRect();
-    if (matches && target.width) {
-      const scale = source.width / target.width;
+    if (width > 0 && target.width > 0) {
       animateZoom(zoomLens, [
-        { transform: `translate(${source.left - target.left}px, ${source.top - target.top}px) scale(${scale})`, opacity: .6 },
+        { transform: `translate(${left - target.left}px, ${top - target.top}px) scale(${width / target.width})`, opacity: .6 },
         { transform: "none", opacity: 1 }
       ]);
-    } else {
-      animateZoom(zoomLens, [{ transform: "scale(.9)", opacity: .6 }, { transform: "none", opacity: 1 }]);
     }
     zoomLens.focus({ preventScroll: true });
     saveGame();
@@ -511,6 +534,11 @@ function createGame(input) {
 
   function closeZoom() {
     cancelBoardDrag?.();
+    for (const pointerId of zoomTouches.keys()) {
+      if (zoomViewport.hasPointerCapture(pointerId)) zoomViewport.releasePointerCapture(pointerId);
+    }
+    zoomTouches.clear();
+    pinchStart = 0;
     $("zoomPanel").hidden = true;
     $("overviewPanel").hidden = false;
     if (!$("status").textContent) setStatus(OVERVIEW_HINT, "");
@@ -537,7 +565,7 @@ function createGame(input) {
 
   function updateZoomWindow() {
     setZoomPosition(viewR, viewC);
-    $("location").textContent = `Rows ${viewR + 1}–${viewR + 5}, columns ${viewC + 1}–${viewC + 5} · Drag to pan`;
+    $("location").textContent = `Rows ${viewR + 1}–${viewR + 5}, columns ${viewC + 1}–${viewC + 5} · Drag or pinch`;
     for (const cell of zoom.children) {
       const row = Number(cell.dataset.row), column = Number(cell.dataset.column);
       const inView = row >= viewR && row < viewR + 5 && column >= viewC && column < viewC + 5;
@@ -560,11 +588,11 @@ function createGame(input) {
           applyTileTexture(face, tile);
           cell.appendChild(face);
         } else if (bonus) {
-          cell.innerHTML = `<span class="bonus">${bonus === "ST" ? "★" : bonus}</span>`;
+          cell.appendChild(bonusLabel(bonus));
         }
         labelSquare(cell, r, c, tile);
         cell.onclick = event => {
-          if (!event?.detail || !cell.dataset.dragged) return tapCell(r, c);
+          if (!event?.detail || (!suppressZoomTap && !cell.dataset.dragged)) return tapCell(r, c);
         };
         zoom.appendChild(cell);
       }
@@ -572,7 +600,7 @@ function createGame(input) {
   }
 
   function boardSquareAt(x, y) {
-    return document.elementsFromPoint(x, y).find(element => element.matches(".miniCell, .zoomCell"));
+    return document.elementsFromPoint(x, y).find(element => element.matches("button.miniCell, button.zoomCell"));
   }
 
   function bindBoardControls() {
@@ -586,8 +614,28 @@ function createGame(input) {
     };
     magnifier.onpointerdown = event => dragBoardView(event, magnifier, overview, positionMagnifier, 1);
     zoom.onpointerdown = event => {
+      if (!event.isPrimary) return;
+      suppressZoomTap = false;
       const cell = event.target.closest(".zoomCell");
       if (cell) dragBoardView(event, cell, zoomViewport, setZoomPosition, -1);
+    };
+    zoomViewport.onpointerdown = event => {
+      if (event.pointerType !== "touch" || zoomTouches.size >= 2) return;
+      zoomTouches.set(event.pointerId, [event.clientX, event.clientY]);
+      if (zoomTouches.size !== 2) return;
+      cancelBoardDrag?.();
+      suppressZoomTap = true;
+      for (const pointerId of zoomTouches.keys()) zoomViewport.setPointerCapture(pointerId);
+      pinchStart = pinchDistance();
+    };
+    zoomViewport.onpointermove = event => {
+      if (!zoomTouches.has(event.pointerId)) return;
+      zoomTouches.set(event.pointerId, [event.clientX, event.clientY]);
+      if (zoomTouches.size === 2 && pinchStart > 0 && pinchDistance() < pinchStart * .77) closeZoom();
+    };
+    zoomViewport.onpointerup = zoomViewport.onpointercancel = event => {
+      zoomTouches.delete(event.pointerId);
+      if (zoomTouches.size < 2) pinchStart = 0;
     };
     const directions = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
     zoomLens.onkeydown = event => {
@@ -600,6 +648,11 @@ function createGame(input) {
       updateZoomWindow();
       saveGame();
     };
+  }
+
+  function pinchDistance() {
+    const [[x1, y1], [x2, y2]] = zoomTouches.values();
+    return Math.hypot(x2 - x1, y2 - y1);
   }
 
   function dragBoardView(event, source, surface, update, direction) {

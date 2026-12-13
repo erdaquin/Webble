@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Webble</title>
   <link rel="icon" type="image/png" sizes="256x256" href="./resources/favicon.png">
-  <link rel="stylesheet" href="./style.css?v=3">
-  <script src="./app.js?v=4" defer></script>
+  <link rel="stylesheet" href="./style.css?v=5">
+  <script src="./app.js?v=5" defer></script>
 </head>
 <body>
   <main id="app">
@@ -69,7 +69,9 @@
         <section id="overviewPanel" aria-label="Full board">
           <div id="boardFrame">
             <div id="overview" class="board"></div>
-            <button id="magnifier" type="button" aria-label="Drag to position the magnifier or click to zoom"></button>
+            <button id="magnifier" type="button" aria-label="Drag to position the magnifier or click to zoom">
+              <span class="lensOptics" aria-hidden="true"><span id="lensImage" class="board"></span></span>
+            </button>
           </div>
         </section>
         <section id="zoomPanel" aria-label="Board detail" hidden>
@@ -78,7 +80,7 @@
             <button class="control secondary" data-action="closeZoom">Full Board</button>
           </div>
           <div class="zoomStage">
-            <div id="zoomLens" class="zoomLens" role="group" tabindex="-1" aria-label="Drag or use arrow keys to pan">
+            <div id="zoomLens" class="zoomLens" role="group" tabindex="-1" aria-label="Drag or use arrow keys to pan. Pinch to zoom out.">
               <div id="zoomViewport"><div id="zoom" class="zoomBoard"></div></div>
             </div>
           </div>
