@@ -285,6 +285,7 @@ function createGame(input) {
   let scoreless = restored?.scoreless ?? 0;
   let exchangeMode = restored?.exchangeMode ?? false;
   let ended = restored?.ended ?? false;
+  let cancelTileDrag;
   const canAct = () => !ended && !awaitingTurn && !aiThinking && !isComputerTurn();
   if (!restored)
     players.forEach(draw);
@@ -292,7 +293,7 @@ function createGame(input) {
     correspondence ? "Correspondence" : "Local friends") + " · First to " + winningScore;
   $("shareButton").hidden = !correspondence || !awaitingTurn;
   setStatus(awaitingTurn ? "Waiting for " + players[current].name + " to send a turn." :
-    "Tap the board to open a 5 × 5 play area.", "");
+    "Tap the board to zoom. Drag a tile or tap it, then tap a square.", "");
   renderAll();
   saveGame();
   if (ended)
@@ -414,14 +415,21 @@ function createGame(input) {
   }
   function renderOverview() {
     overview.innerHTML = "";
+    overview.style.setProperty("--lens-row", viewR);
+    overview.style.setProperty("--lens-column", viewC);
     for (let r = 0; r < SIZE; r++)
       for (let c = 0; c < SIZE; c++) {
         const b = document.createElement("button"), tile = board[r][c], bo = bonuses[r][c];
-        b.className = "miniCell" + (bo ? " " + bo.toLowerCase() : "") + (tile ? " occupied" : "") + (r >= viewR && r < viewR + 5 && c >= viewC && c < viewC + 5 ? " focus" : "") + (r === 7 && c === 7 && !tile ? " center" : "");
+        b.className = "miniCell" + (bo ? " " + bo.toLowerCase() : "") + (tile ? " occupied" : "") + (r === 7 && c === 7 && !tile ? " center" : "");
         if (tile)
           b.textContent = tile.letter;
         b.setAttribute("aria-label", `Row ${r + 1}, column ${c + 1}${tile ? ", " + tile.letter : ""}`);
-        b.onclick = () => openZoom(r, c);
+        b.dataset.row = r;
+        b.dataset.column = c;
+        b.onclick = () => {
+          if (selected !== null && !exchangeMode && canAct()) return tapCell(r, c);
+          openZoom(r, c);
+        };
         overview.appendChild(b);
       }
   }
@@ -465,11 +473,14 @@ function createGame(input) {
           cell.innerHTML = `<span class="bonus">${bo === "ST" ? "★" : bo}</span>`;
         }
         cell.setAttribute("aria-label", `Row ${r + 1}, column ${c + 1}${tile ? ", " + tile.letter : bo ? ", " + bo : ""}`);
+        cell.dataset.row = r;
+        cell.dataset.column = c;
         cell.onclick = () => tapCell(r, c);
         zoomEl.appendChild(cell);
       }
   }
   function renderRack() {
+    cancelTileDrag?.();
     rack.innerHTML = "";
     if (awaitingTurn || ended)
       return;
@@ -479,9 +490,76 @@ function createGame(input) {
       b.innerHTML = `${t.letter}<small>${t.value}</small>`;
       b.setAttribute("aria-label", t.blank ? "Blank tile" : t.letter + ", " + t.value + " points");
       b.setAttribute("aria-pressed", String(selected === i || Boolean(exchangeMode && t.exchange)));
-      b.onclick = () => tapRack(i);
+      b.onpointerdown = event => startTileDrag(event, i);
+      b.onclick = event => {
+        if (event?.detail && b.dataset.dragged) return;
+        tapRack(i);
+      };
       rack.appendChild(b);
     });
+  }
+  function startTileDrag(event, index) {
+    const tile = event.currentTarget;
+    delete tile.dataset.dragged;
+    if (event.button !== 0 || !event.isPrimary || !canAct() || exchangeMode ||
+        $("blankPicker").open || cancelTileDrag) return;
+
+    const { pointerId, clientX: startX, clientY: startY } = event;
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    let ghost;
+    let target;
+    tile.setPointerCapture(pointerId);
+
+    function squareAt(x, y) {
+      return document.elementFromPoint(x, y)?.closest(".miniCell, .zoomCell");
+    }
+
+    function stop() {
+      listeners.abort();
+      ghost?.remove();
+      target?.classList.remove("dropTarget");
+      tile.classList.remove("dragSource");
+      cancelTileDrag = undefined;
+      if (tile.hasPointerCapture(pointerId)) tile.releasePointerCapture(pointerId);
+    }
+    cancelTileDrag = stop;
+
+    tile.addEventListener("pointermove", move => {
+      if (move.pointerId !== pointerId) return;
+      const { clientX: x, clientY: y } = move;
+      if (!ghost) {
+        if (Math.hypot(x - startX, y - startY) < 7) return;
+        tile.dataset.dragged = "true";
+        const { width, height } = tile.getBoundingClientRect();
+        ghost = tile.cloneNode(true);
+        ghost.className = "rackTile dragTile";
+        ghost.setAttribute("aria-hidden", "true");
+        ghost.tabIndex = -1;
+        ghost.style.width = width + "px";
+        ghost.style.height = height + "px";
+        document.body.append(ghost);
+        tile.classList.add("dragSource");
+      }
+      ghost.style.left = x + "px";
+      ghost.style.top = (y - (event.pointerType === "touch" ? 24 : 0)) + "px";
+      target?.classList.remove("dropTarget");
+      target = squareAt(x, y);
+      target?.classList.add("dropTarget");
+    }, options);
+
+    tile.addEventListener("pointerup", async up => {
+      if (up.pointerId !== pointerId) return;
+      const square = ghost && squareAt(up.clientX, up.clientY);
+      stop();
+      if (square) {
+        const row = Number(square.dataset.row);
+        const column = Number(square.dataset.column);
+        await placeTile(row, column, index);
+      }
+    }, options);
+    tile.addEventListener("pointercancel", stop, options);
+    tile.addEventListener("lostpointercapture", stop, options);
   }
   function tapRack(i) {
     if (!canAct())
@@ -530,14 +608,20 @@ function createGame(input) {
       saveGame();
       return;
     }
-    if (board[r][c] || selected === null) {
+    await placeTile(r, c, selected);
+  }
+  async function placeTile(r, c, rackIndex) {
+    if (!canAct() || $("blankPicker").open || exchangeMode) return;
+    if (board[r][c] || rackIndex === null) {
       setStatus(board[r][c] ? "That square is occupied." : "Select a rack tile first.", "error");
       return;
     }
-    const p = players[current], tile = p.rack[selected];
+    const p = players[current], tile = p.rack[rackIndex];
+    if (!tile) return;
     if (tile.blank) {
       const l = await chooseBlankLetter();
-      if (!l || disposed) {
+      if (disposed) return;
+      if (!l) {
         setStatus("Blank tile placement cancelled.", "");
         renderRack();
         return;
@@ -545,10 +629,14 @@ function createGame(input) {
       tile.letter = l;
       tile.value = 0;
     }
-    p.rack.splice(selected, 1);
+    p.rack.splice(rackIndex, 1);
     board[r][c] = tile;
     pending.push({ r, c, tile });
     selected = null;
+    if (!$("overviewPanel").hidden) {
+      viewR = clamp(r - 2, 0, SIZE - 5);
+      viewC = clamp(c - 2, 0, SIZE - 5);
+    }
     renderAll();
     setStatus("Tile placed. Add tiles or play the word.", "");
     saveGame();
@@ -986,6 +1074,7 @@ function createGame(input) {
   }
   return {
     save: saveGame, dispose: () => {
+      cancelTileDrag?.();
       disposed = true;
     }, closeZoom,
     panUp: () => pan(-1, 0), panDown: () => pan(1, 0),
