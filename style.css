@@ -246,13 +246,37 @@ h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 400; line-height: 1.05; }
   touch-action: none;
 }
 .zoomBoard {
+  --zoom-x: calc(var(--zoom-column, 5) * -100% / 15);
+  --zoom-y: calc(var(--zoom-row, 5) * -100% / 15);
   grid-template: repeat(15, minmax(0, 1fr)) / repeat(15, minmax(0, 1fr));
   width: 300%;
   padding: 0;
   gap: 0;
   border-radius: 0;
-  transform: translate(calc(var(--zoom-column, 5) * -100% / 15), calc(var(--zoom-row, 5) * -100% / 15));
+  transform: translate(var(--zoom-x), var(--zoom-y));
   transition: transform 180ms cubic-bezier(.2,.7,.25,1);
+}
+.zoomRefraction {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  /* Reveal the shifted board along the bevel and fade it out toward the tiles. */
+  --bevel-mask:
+    linear-gradient(90deg, #000, transparent 9%, transparent 91%, #000),
+    linear-gradient(#000, transparent 9%, transparent 91%, #000);
+  -webkit-mask-image: var(--bevel-mask);
+  mask-image: var(--bevel-mask);
+}
+#zoomGlass {
+  --refraction: .065;
+  --glass-scale: calc(1 + var(--refraction));
+  transform-origin: top left;
+  /* Expand from the center of the visible five-by-five crop as it pans. */
+  transform: translate(
+    calc(var(--zoom-x) * var(--glass-scale) - 100% / 6 * var(--refraction)),
+    calc(var(--zoom-y) * var(--glass-scale) - 100% / 6 * var(--refraction))
+  ) scale(var(--glass-scale));
 }
 #magnifier {
   position: absolute;
@@ -265,7 +289,7 @@ h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 400; line-height: 1.05; }
   aspect-ratio: 1;
   padding: 0;
   border: 2px solid;
-  border-color: #fff9e8 #b7c1bb #605951 #dbd8c8;
+  border-color: #fff #c5c5c5 #716e69 #e0dfdd;
   border-radius: 9px;
   background: transparent;
   isolation: isolate;
@@ -280,17 +304,22 @@ h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 400; line-height: 1.05; }
   overflow: hidden;
   border-radius: 7px;
   pointer-events: none;
-  --glass-glint: .5;
-  --glass-sheen: .2;
+  --glass-glint: .28;
+  --glass-sheen: #ffffff18;
+  --glass-edge: #00000012;
+  --glass-rim:
+    inset 0 1px 1px #ffffffe8,
+    inset 1px 0 1px #ffffff80,
+    inset -1px -1px 1px #ffffff60,
+    inset 0 0 4px #0002;
 }
 #lensImage {
-  --refraction: .04;
+  --refraction: .095;
   --glass-scale: calc(1 + var(--refraction));
   position: absolute;
   top: 0;
   left: 0;
   width: calc(300% + 18px);
-  filter: saturate(1.04);
   transform-origin: top left;
   /* Scale about the center of the lens while it moves across the board. */
   transform: translate(
@@ -308,16 +337,16 @@ h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 400; line-height: 1.05; }
   pointer-events: none;
   background:
     radial-gradient(ellipse at 11% 0%, rgb(255 255 255 / var(--glass-glint, .24)), transparent 49%),
-    radial-gradient(ellipse at 94% 105%, rgb(218 244 255 / var(--glass-sheen, .12)), transparent 52%),
-    radial-gradient(ellipse, transparent 63%, #203c381c 100%);
-  box-shadow:
+    radial-gradient(ellipse at 94% 105%, var(--glass-sheen, #daf4ff28), transparent 52%),
+    radial-gradient(ellipse, transparent 63%, var(--glass-edge, #203c381c) 100%);
+  box-shadow: var(--glass-rim,
     inset 0 1px 1px #ffffffe0,
     inset 1px 0 2px #ffedbc66,
     inset -1px -1px 2px #abddec80,
-    inset 0 0 6px #102e3235;
+    inset 0 0 6px #102e3235);
 }
-#magnifier.is-moving, #magnifier.is-moving #lensImage, .zoomBoard.is-moving { transition: none; }
-#magnifier.is-moving, .zoomBoard.is-moving .zoomCell { cursor: grabbing; }
+#magnifier.is-moving, #magnifier.is-moving #lensImage, #zoomViewport.is-moving .zoomBoard { transition: none; }
+#magnifier.is-moving, #zoomViewport.is-moving .zoomCell { cursor: grabbing; }
 .miniCell, .zoomCell {
   position: relative;
   min-width: 0;
