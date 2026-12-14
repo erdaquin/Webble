@@ -578,24 +578,39 @@ function createGame(input) {
     magnifier.style.setProperty("--lens-column", column);
   }
 
-  function openZoom(row = viewR + 2, column = viewC + 2) {
+  function openZoom(row, column) {
     zoomAnimation?.cancel();
-    const boardRect = overview.getBoundingClientRect();
-    viewR = clamp(row - 2, 0, SIZE - 5);
-    viewC = clamp(column - 2, 0, SIZE - 5);
-    const pitch = (boardRect.width - 3) / SIZE;
-    const left = boardRect.left + 2 + pitch * viewC;
-    const top = boardRect.top + 2 + pitch * viewR;
-    const width = pitch * 5 - 1;
+    let source;
+    if (row === undefined) {
+      source = lensImage.parentElement.getBoundingClientRect();
+    } else {
+      viewR = clamp(row - 2, 0, SIZE - 5);
+      viewC = clamp(column - 2, 0, SIZE - 5);
+      const first = overview.children[viewR * SIZE + viewC].getBoundingClientRect();
+      const last = overview.children[(viewR + 4) * SIZE + viewC + 4].getBoundingClientRect();
+      source = { left: first.left, top: first.top, width: last.right - first.left, height: last.bottom - first.top };
+    }
+
+    zoom.classList.add("is-moving");
     $("overviewPanel").hidden = true;
     $("zoomPanel").hidden = false;
     if ($("status").textContent === OVERVIEW_HINT) setStatus("", "");
     renderZoom();
-    const target = zoomLens.getBoundingClientRect();
-    if (width > 0 && target.width > 0) {
+    // Commit the crop before allowing pan transitions again.
+    zoom.getBoundingClientRect();
+    zoom.classList.remove("is-moving");
+
+    const target = zoomViewport.getBoundingClientRect();
+    if (source.width > 0 && source.height > 0 && target.width > 0 && target.height > 0) {
+      const frame = zoomLens.getBoundingClientRect();
+      const transformOrigin = `${target.left - frame.left}px ${target.top - frame.top}px`;
       animateZoom(zoomLens, [
-        { transform: `translate(${left - target.left}px, ${top - target.top}px) scale(${width / target.width})`, opacity: .6 },
-        { transform: "none", opacity: 1 }
+        {
+          transformOrigin,
+          transform: `translate(${source.left - target.left}px, ${source.top - target.top}px) scale(${source.width / target.width}, ${source.height / target.height})`,
+          opacity: .65
+        },
+        { transformOrigin, transform: "none", opacity: 1 }
       ]);
     }
     zoomLens.focus({ preventScroll: true });
