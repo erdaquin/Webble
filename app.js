@@ -635,7 +635,6 @@ function createGame(input) {
 
   function updateZoomWindow() {
     setZoomPosition(viewR, viewC);
-    $("location").textContent = `Rows ${viewR + 1}–${viewR + 5}, columns ${viewC + 1}–${viewC + 5} · Drag or pinch`;
     for (const cell of zoom.children) {
       const row = Number(cell.dataset.row), column = Number(cell.dataset.column);
       const inView = row >= viewR && row < viewR + 5 && column >= viewC && column < viewC + 5;

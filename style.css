@@ -14,6 +14,12 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "Chalk Board";
+  src: url("./resources/ChalkBoard.ttf") format("truetype");
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
   --bg: #eee5cf;
@@ -119,11 +125,11 @@ h1, h2, p { margin: 0; }
 #haste[data-selected="2"] + .hasteLabels span:nth-child(3),
 #haste[data-selected="3"] + .hasteLabels span:nth-child(4) { color: var(--text); font-weight: 800; }
 #setupStatus:empty { display: none; }
-#setupStatus, #status, #location, #gameSubtitle { color: var(--muted); }
+#setupStatus { color: var(--muted); }
 
 #game {
   display: grid;
-  grid-template: "header" auto "scores" auto "status" auto "board" minmax(0, 1fr) "controls" auto / minmax(0, 1fr);
+  grid-template: "header" auto "board" minmax(0, 1fr) "controls" auto / minmax(0, 1fr);
   gap: 4px;
   height: min(100%, calc(min(100cqw, 520px) + 208px));
   width: min(100%, 560px);
@@ -131,44 +137,53 @@ h1, h2, p { margin: 0; }
   justify-self: center;
 }
 
-.gameHeader { grid-area: header; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.gameHeader > div, #location, #status {
-  border-radius: 6px;
-  background: var(--panel);
+.chalkboard {
+  border: 3px solid transparent;
+  border-radius: 8px;
+  background:
+    url("./resources/textures/chalkboard.webp") center / cover padding-box,
+    linear-gradient(#344039, #344039) padding-box,
+    var(--frame-metal) border-box;
+  box-shadow: inset 0 0 3px #182018, 0 1px 3px #23170d70;
+  color: #fff;
+  font-family: "Chalk Board", "EB Garamond", Georgia, serif;
+  font-weight: 400;
+  text-shadow: 0 1px 1px #101911;
 }
-.gameHeader > div { padding: 3px 7px; }
-#location { padding: 2px 6px; }
-h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 800; line-height: 1.05; }
-#gameSubtitle { font-size: 13px; font-style: italic; margin-top: 2px; }
-#scores { grid-area: scores; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
+#setupTitle { padding: 5px 8px; }
+.gameHeader { grid-area: header; display: grid; gap: 3px; padding: 3px 6px; }
+.gameHeading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 400; line-height: 1.05; }
+#gameSubtitle { font-size: 13px; }
+#scores { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
 .score {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 4px;
   min-width: 0;
-  padding: 3px 4px;
-  border: 2px solid transparent;
+  padding: 2px 4px;
+  border: 1px solid #ffffff38;
   border-radius: 6px;
-  background: var(--panel);
   text-align: center;
 }
-.score.active { border-color: var(--accent); }
-.score b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(12px, 3.6vw, 16px); font-weight: 800; }
-.score span { font-size: 18px; font-weight: 800; }
-#status { grid-area: status; height: 2.4em; overflow: auto; padding-inline: 6px; font-size: 14px; text-align: center; overflow-wrap: anywhere; }
-#status.error { color: var(--error); }
-#status.ok { color: var(--ok); }
-#status.counting {
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
+.score.active { border-color: #f0d399; background: #ffffff14; }
+.score b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(12px, 3.6vw, 16px); font-weight: 400; }
+.score span { font-size: 17px; }
+#status { height: 2.4em; overflow: auto; padding-inline: 6px; font-size: 14px; text-align: center; overflow-wrap: anywhere; }
+#status.error { box-shadow: inset 2px 0 #ff9399; }
+#status.ok { box-shadow: inset 2px 0 #9ce0ac; }
+#status.counting { font-variant-numeric: tabular-nums; }
 
 .boardArea { position: relative; grid-area: board; display: grid; min-width: 0; min-height: 0; }
-#overviewPanel, #zoomPanel { min-width: 0; min-height: 0; }
-#overviewPanel, .zoomStage { display: grid; place-items: center; container-type: size; }
-#zoomPanel { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 3px; }
-.zoomHead { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 13px; }
+#overviewPanel, #zoomPanel {
+  display: grid;
+  place-items: center;
+  container-type: size;
+  min-width: 0;
+  min-height: 0;
+}
+#zoomPanel { --zoom-back-height: 36px; }
 #boardFrame {
   --lens-slide: 160ms cubic-bezier(.2,.7,.25,1);
   position: relative;
@@ -204,8 +219,9 @@ h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 800; line-height: 1.05; }
 }
 .zoomLens {
   position: relative;
-  width: min(100cqw, 100cqh, 520px);
+  width: min(100cqw, calc(100cqh - var(--zoom-back-height)), 520px);
   aspect-ratio: 1;
+  margin-bottom: var(--zoom-back-height);
   padding: clamp(4px, 2cqw, 9px);
   border-radius: clamp(8px, 3cqw, 16px);
   background: var(--frame-metal);
@@ -469,8 +485,36 @@ h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 800; line-height: 1.05; }
   font-size: clamp(12px, 3.6vw, 16px);
   font-weight: 800;
 }
-.gameHeader .control, .zoomHead .control { min-height: 29px; }
+#menu {
+  min-height: 29px;
+  border-color: #ead6a380;
+  background: #17201866;
+  color: inherit;
+  font-weight: 400;
+  text-shadow: inherit;
+}
+#menu:focus-visible { outline-color: #fff; }
 .control.danger { border-color: #923c39; }
+.zoomBack {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% - 2px);
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: var(--zoom-back-height);
+  padding: 0;
+}
+.zoomBack::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  margin-left: 3px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: rotate(45deg);
+}
 
 dialog {
   width: min(92vw, 400px);
@@ -519,7 +563,7 @@ dialog p { margin: 6px 0; overflow-wrap: anywhere; }
   #game {
     width: min(100%, 930px);
     height: 100%;
-    grid-template: "board header" auto "board scores" auto "board status" auto "board controls" auto "board ." minmax(0, 1fr) / minmax(0, 1fr) minmax(0, .9fr);
+    grid-template: "board header" auto "board controls" auto "board ." minmax(0, 1fr) / minmax(0, 1fr) minmax(0, .9fr);
   }
   #setupForm { max-width: 640px; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 8px; }
   #playerNames { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -527,13 +571,12 @@ dialog p { margin: 6px 0; overflow-wrap: anywhere; }
 
 @media (orientation: landscape) and (max-height: 580px) and (pointer: coarse) {
   #game {
-    grid-template: "board ." minmax(0, 1fr) "board header" auto "board scores" auto "board status" auto "board controls" auto "board ." minmax(0, 1fr) / minmax(0, 1fr) minmax(0, .9fr);
+    grid-template: "board ." minmax(0, 1fr) "board header" auto "board controls" auto "board ." minmax(0, 1fr) / minmax(0, 1fr) minmax(0, .9fr);
   }
 }
 
 @media (max-height: 550px) and (orientation: portrait) {
   #game { gap: 3px; }
-  #status { min-height: 1.25em; }
   .score { padding: 1px 3px; }
   .control { min-height: 29px; }
 }

@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Webble</title>
   <link rel="icon" type="image/png" sizes="256x256" href="./resources/favicon.png">
-  <link rel="stylesheet" href="./style.css?v=12">
-  <script src="./app.js?v=9" defer></script>
+  <link rel="stylesheet" href="./style.css?v=13">
+  <script src="./app.js?v=10" defer></script>
 </head>
 <body>
   <main id="app">
     <section id="setup" aria-labelledby="setupTitle">
       <form id="setupForm">
-        <h1 id="setupTitle">Webble</h1>
+        <h1 id="setupTitle" class="chalkboard">Webble</h1>
         <label>Game mode
           <select id="mode">
             <option value="computer">Play vs Computer</option>
@@ -67,12 +67,14 @@
       </form>
     </section>
     <section id="game" aria-label="Webble game" hidden>
-      <header class="gameHeader">
-        <div><h1>Webble</h1><p id="gameSubtitle"></p></div>
-        <button id="menu" class="control secondary">Menu</button>
+      <header class="gameHeader chalkboard">
+        <div class="gameHeading">
+          <div><h1>Webble</h1><p id="gameSubtitle"></p></div>
+          <button id="menu" class="control">Menu</button>
+        </div>
+        <div id="scores" aria-label="Scores"></div>
+        <p id="status" role="status"></p>
       </header>
-      <div id="scores" aria-label="Scores"></div>
-      <p id="status" role="status"></p>
       <div id="boardArea" class="boardArea">
         <section id="overviewPanel" aria-label="Full board">
           <div id="boardFrame">
@@ -83,14 +85,9 @@
           </div>
         </section>
         <section id="zoomPanel" aria-label="Board detail" hidden>
-          <div class="zoomHead">
-            <span id="location"></span>
-            <button class="control secondary" data-action="closeZoom">Full Board</button>
-          </div>
-          <div class="zoomStage">
-            <div id="zoomLens" class="zoomLens" role="group" tabindex="-1" aria-label="Drag or use arrow keys to pan. Pinch to zoom out.">
-              <div id="zoomViewport"><div id="zoom" class="zoomBoard"></div></div>
-            </div>
+          <div id="zoomLens" class="zoomLens" role="group" tabindex="-1" aria-label="Drag or use arrow keys to pan. Pinch to zoom out.">
+            <button class="control zoomBack" type="button" data-action="closeZoom" aria-label="Back to full board"></button>
+            <div id="zoomViewport"><div id="zoom" class="zoomBoard"></div></div>
           </div>
         </section>
         <span id="scoreBubble" aria-hidden="true" hidden></span>
