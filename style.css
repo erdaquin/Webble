@@ -504,14 +504,16 @@ h1 { font-size: clamp(21px, 5.5vw, 30px); font-weight: 400; line-height: 1.05; }
 .zoomBack {
   position: absolute;
   z-index: 1;
-  right: var(--zoom-rim);
+  inset-inline: 0;
   bottom: calc(var(--zoom-rim) + 2px);
-  display: grid;
-  place-items: center;
-  width: 44px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: max-content;
   height: calc(var(--zoom-back-rail) - 4px);
   min-height: 0;
-  padding: 0;
+  margin-inline: auto;
+  padding: 0 12px;
 }
 .zoomBack::before {
   content: "";
