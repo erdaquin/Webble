@@ -524,7 +524,7 @@ function createGame(input) {
   function renderScores() {
     const totals = players.map((player, i) => playback?.actor === i ? playback.visibleScore : player.score);
     const high = Math.max(...totals);
-    scores.innerHTML = players.map((p, i) => `<div class="score ${i === (playback?.actor ?? current) ? 'active' : ''}"><b>${totals[i] === high ? '👑 ' : ''}${esc(p.name)}</b><span>${totals[i]}</span></div>`).join("");
+    scores.innerHTML = players.map((p, i) => `<div class="score ${i === (playback?.actor ?? current) ? 'active' : ''}"><b>${totals[i] === high ? '👑 ' : ''}${esc(p.name)}:</b> <span>${totals[i]}</span></div>`).join("");
   }
   function renderOverview() {
     overview.innerHTML = "";
