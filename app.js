@@ -348,7 +348,6 @@ function createGame(input) {
   const magnifier = $("magnifier");
   const lensImage = $("lensImage");
   const zoom = $("zoom");
-  const zoomGlass = $("zoomGlass");
   const zoomLens = $("zoomLens");
   const zoomViewport = $("zoomViewport");
   const boardArea = $("boardArea");
@@ -592,14 +591,14 @@ function createGame(input) {
       source = { left: first.left, top: first.top, width: last.right - first.left, height: last.bottom - first.top };
     }
 
-    zoomViewport.classList.add("is-moving");
+    zoom.classList.add("is-moving");
     $("overviewPanel").hidden = true;
     $("zoomPanel").hidden = false;
     if ($("status").textContent === OVERVIEW_HINT) setStatus("", "");
     renderZoom();
     // Commit the crop before allowing pan transitions again.
     zoom.getBoundingClientRect();
-    zoomViewport.classList.remove("is-moving");
+    zoom.classList.remove("is-moving");
 
     const target = zoomViewport.getBoundingClientRect();
     if (source.width > 0 && source.height > 0 && target.width > 0 && target.height > 0) {
@@ -626,7 +625,6 @@ function createGame(input) {
     zoomTouches.clear();
     pinchStart = 0;
     $("zoomPanel").hidden = true;
-    zoomGlass.replaceChildren();
     $("overviewPanel").hidden = false;
     if (!$("status").textContent) setStatus(OVERVIEW_HINT, "");
     renderOverview();
@@ -646,8 +644,8 @@ function createGame(input) {
   }
 
   function setZoomPosition(row, column) {
-    zoomViewport.style.setProperty("--zoom-row", row);
-    zoomViewport.style.setProperty("--zoom-column", column);
+    zoom.style.setProperty("--zoom-row", row);
+    zoom.style.setProperty("--zoom-column", column);
   }
 
   function updateZoomWindow() {
@@ -662,8 +660,6 @@ function createGame(input) {
 
   function renderZoom() {
     zoom.innerHTML = "";
-    zoomGlass.replaceChildren();
-    const showRefraction = !$("zoomPanel").hidden;
     for (let r = 0; r < SIZE; r++)
       for (let c = 0; c < SIZE; c++) {
         const tile = displayTile(r, c), bonus = bonuses[r][c];
@@ -683,7 +679,6 @@ function createGame(input) {
           if (!event?.detail || (!suppressZoomTap && !cell.dataset.dragged)) return tapCell(r, c);
         };
         zoom.appendChild(cell);
-        if (showRefraction) zoomGlass.appendChild(cell.cloneNode(true));
       }
     updateZoomWindow();
   }
@@ -755,7 +750,7 @@ function createGame(input) {
 
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
-    const movingLayer = direction > 0 ? magnifier : zoomViewport;
+    const movingLayer = direction > 0 ? magnifier : zoom;
     let row = viewR;
     let column = viewC;
     source.setPointerCapture(pointerId);
@@ -1045,7 +1040,7 @@ function createGame(input) {
   }
 
   function markSquares(squares, mark) {
-    const layers = [overview, lensImage, zoom, zoomGlass];
+    const layers = [overview, lensImage, zoom];
     for (const [index, oldMark] of squareMarks) {
       for (const layer of layers) layer.children[index]?.classList.remove(oldMark);
     }
